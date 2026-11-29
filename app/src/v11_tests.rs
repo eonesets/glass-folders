@@ -936,3 +936,122 @@ fn fg_change_exiting_show_desktop_restores_bottom() {
 fn fg_change_app_to_app_is_noop() {
     assert_eq!(crate::plat::on_foreground_change(false, false), None);
 }
+
+#[test]
+fn with_reordering_nests_and_restores() {
+    assert!(!plat::is_reordering());
+    plat::with_reordering(|| {
+        assert!(plat::is_reordering());
+        plat::with_reordering(|| {
+            assert!(plat::is_reordering());
+        });
+        assert!(plat::is_reordering());
+    });
+    assert!(!plat::is_reordering());
+}
+
+#[test]
+fn power_resume_wparams() {
+    assert!(plat::is_power_resume(plat::PBT_APMRESUMESUSPEND));
+    assert!(plat::is_power_resume(plat::PBT_APMRESUMEAUTOMATIC));
+    assert!(!plat::is_power_resume(0x0004)); // PBT_APMSUSPEND
+    assert!(!plat::is_power_resume(0));
+}
+
+#[test]
+fn flush_guard_normal_vs_spin_and_error() {
+    use std::time::Duration;
+    let mut g = plat::FlushGuard::default();
+    assert!(!g.need_fallback(true, None));
+    assert!(!g.need_fallback(true, Some(Duration::from_millis(8))));
+    assert!(!g.need_fallback(true, Some(Duration::from_millis(3))));
+    assert!(g.need_fallback(false, Some(Duration::from_millis(8))));
+
+    assert!(!g.need_fallback(true, Some(Duration::from_micros(200))));
+    assert!(!g.need_fallback(true, Some(Duration::from_micros(200))));
+    assert!(g.need_fallback(true, Some(Duration::from_micros(200))));
+
+    g.reset();
+    assert!(!g.need_fallback(true, Some(Duration::from_micros(200))));
+}
+
+#[test]
+fn shared_owner_pinned_and_tiles_no_zorder_livelock() {
+    plat::test_shared_owner_zorder_no_livelock();
+}
+
+#[test]
+fn scan_shows_regular_files_and_skips_metadata() {
+    let t = Tmp::new("scan_items");
+    let note = t.file("note.txt", "hello");
+    let pdf = t.file("doc.pdf", "%PDF");
+    let png = t.file("pic.png", "PNG");
+    let lnk = t.file("app.lnk", "LNK");
+    let sub_txt = t.file("Sub/sub.txt", "sub");
+    t.file(".glassfolder.json", "{}");
+    t.file("desktop.ini", "[.ShellClassInfo]");
+    t.file("thumbs.db", "db");
+    let hidden = t.file("secret.txt", "hidden");
+    hide(&hidden);
+
+    let f = model::scan(&t.0);
+    let sub = f.groups.iter().find(|g| g.name == "Sub").expect("Sub group");
+    assert_eq!(sub.items, vec![sub_txt]);
+
+    let loose = f.groups.iter().find(|g| g.name == model::LOOSE).expect("Misc group");
+    assert_eq!(sorted(loose.items.clone()), sorted(vec![lnk, pdf, note, png]));
+}
+
+#[test]
+fn external_drop_regular_txt_visible_in_scan() {
+    let t = Tmp::new("ed_txt");
+    let desk = t.0.clone();
+    let src = t.file("note.txt", "hello");
+    let dst = t.dir("Games");
+    let got = model::external_drop(&[src.clone()], &dst, &desk, false);
+    assert_eq!(got, vec![dst.join("note.txt")]);
+    assert!(!src.exists());
+    let f = model::scan(&dst);
+    let loose = f.groups.iter().find(|g| g.name == model::LOOSE).expect("Misc group");
+    assert!(loose.items.contains(&dst.join("note.txt")));
+    assert!(f.top_items().contains(&dst.join("note.txt")));
+}
+
+#[test]
+fn shell_fallback_err_classification() {
+    assert!(model::is_shell_fallback_err(&std::io::Error::from(std::io::ErrorKind::PermissionDenied)));
+    assert!(model::is_shell_fallback_err(&std::io::Error::from_raw_os_error(5)));
+    assert!(model::is_shell_fallback_err(&std::io::Error::from_raw_os_error(17)));
+    assert!(model::is_shell_fallback_err(&std::io::Error::from_raw_os_error(32)));
+    assert!(!model::is_shell_fallback_err(&std::io::Error::from_raw_os_error(2)));
+    assert!(!model::is_shell_fallback_err(&std::io::Error::from_raw_os_error(183)));
+}
+
+#[test]
+fn external_drop_ex_routes_locked_file_to_needs_shell() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = Tmp::new("ed_locked");
+    let desk = t.0.clone();
+    let src = t.file("locked.lnk", "locked");
+    let dst = t.dir("Games");
+    let _lock = fs::OpenOptions::new().read(true).write(true).share_mode(0).open(&src).unwrap();
+    let res = model::external_drop_ex(&[src.clone()], &dst, &desk, false);
+    assert!(res.moved.is_empty(), "locked file must not report moved: {:?}", res.moved);
+    assert_eq!(res.needs_shell, vec![src]);
+}
+
+#[test]
+fn uipi_drop_fallback_policy() {
+    assert!(!plat::uipi_blocks_ole_drop(Some(0x2000), Some(0x2000)));
+    assert!(!plat::uipi_blocks_ole_drop(Some(0x1000), Some(0x2000)));
+    assert!(plat::uipi_blocks_ole_drop(Some(0x3000), Some(0x2000)));
+    assert!(plat::uipi_blocks_ole_drop(Some(0x3000), None));
+    assert!(!plat::uipi_blocks_ole_drop(Some(0x2000), None));
+    assert!(!plat::uipi_blocks_ole_drop(None, Some(0x2000)));
+    assert!(!plat::uipi_blocks_ole_drop(None, None));
+}
+
+#[test]
+fn ole_register_drag_drop_succeeds() {
+    plat::test_ole_register_drag_drop();
+}

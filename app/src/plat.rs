@@ -180,6 +180,14 @@ impl Drop for Dib {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum DropMode {
+    #[default]
+    None,
+    Ole,
+    Legacy,
+}
+
 pub struct GfWindow {
     window: slint::Window,
     renderer: SoftwareRenderer,
@@ -203,9 +211,11 @@ pub struct GfWindow {
     last_zoom_rect: Cell<Option<RECT>>,
     zdib: RefCell<Option<Dib>>, // scaled frame
     glide: RefCell<Option<slint::Timer>>,
-    /// files dragged in from Explorer: app callback (see enable_drop); drop_reg = RegisterDragDrop done
+    /// files dragged in from Explorer: app callback (see enable_drop); drop_reg = active drop mode
     on_drop: RefCell<Option<DropFn>>,
-    drop_reg: Cell<bool>,
+    drop_reg: Cell<DropMode>,
+    /// Coalesces bursts of WM_WINDOWPOSCHANGING into at most one queued WM_TILES_DOWN per window.
+    tiles_down_queued: Cell<bool>,
 }
 
 impl Drop for GfWindow {
@@ -214,8 +224,14 @@ impl Drop for GfWindow {
         let hwnd = self.hwnd.get();
         WINDOWS.with(|m| m.borrow_mut().remove(&(hwnd.0 as isize)));
         unsafe {
-            if self.drop_reg.get() {
-                let _ = windows::Win32::System::Ole::RevokeDragDrop(hwnd);
+            match self.drop_reg.get() {
+                DropMode::Ole => {
+                    let _ = windows::Win32::System::Ole::RevokeDragDrop(hwnd);
+                }
+                DropMode::Legacy => {
+                    windows::Win32::UI::Shell::DragAcceptFiles(hwnd, false);
+                }
+                DropMode::None => {}
             }
             let _ = DestroyWindow(hwnd);
         }
@@ -291,7 +307,63 @@ thread_local! {
     static SCALE_XS: RefCell<Vec<(usize, usize, u32)>> = const { RefCell::new(Vec::new()) };
     static ZVIEW_RENDERS: Cell<usize> = const { Cell::new(0) };
     static SHOW_DESKTOP: Cell<bool> = const { Cell::new(false) };
-    static REORDERING: Cell<bool> = const { Cell::new(false) };
+    static REORDER_DEPTH: Cell<u32> = const { Cell::new(0) };
+    static RECONCILE_PENDING: Cell<bool> = const { Cell::new(false) };
+    #[cfg(test)]
+    static TILES_DOWN_COUNT: Cell<usize> = const { Cell::new(0) };
+    #[cfg(test)]
+    static TEST_OWNER: Cell<isize> = const { Cell::new(0) };
+}
+
+pub(crate) fn is_reordering() -> bool {
+    REORDER_DEPTH.with(|d| d.get() > 0)
+}
+
+pub(crate) fn with_reordering<R>(f: impl FnOnce() -> R) -> R {
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            REORDER_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+        }
+    }
+    REORDER_DEPTH.with(|d| d.set(d.get() + 1));
+    let _guard = Guard;
+    f()
+}
+
+pub(crate) const PBT_APMRESUMESUSPEND: usize = 0x0007;
+pub(crate) const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
+
+/// Whether a WM_POWERBROADCAST wParam signals resume from sleep / standby.
+pub fn is_power_resume(wparam: usize) -> bool {
+    matches!(wparam, PBT_APMRESUMESUSPEND | PBT_APMRESUMEAUTOMATIC)
+}
+
+/// Guards DwmFlush pacing against busy-spinning when DwmFlush fails or returns immediately
+/// (monitor off, lock screen, sleep/Modern Standby, disconnected session, DWM restart).
+#[derive(Default)]
+pub(crate) struct FlushGuard {
+    fast_streak: u8,
+}
+
+impl FlushGuard {
+    pub(crate) fn need_fallback(&mut self, flush_ok: bool, loop_elapsed: Option<Duration>) -> bool {
+        if !flush_ok {
+            self.fast_streak = 0;
+            return true;
+        }
+        if loop_elapsed.is_some_and(|d| d < Duration::from_millis(1)) {
+            self.fast_streak = self.fast_streak.saturating_add(1);
+            self.fast_streak >= 3
+        } else {
+            self.fast_streak = 0;
+            false
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.fast_streak = 0;
+    }
 }
 
 pub fn reset_zview_renders() {
@@ -311,7 +383,15 @@ fn attach_desktop_owner(hwnd: HWND, attach: bool) {
         return;
     }
     let owner = if attach {
-        crate::desk::desktop_host().map(|h| h.0 as isize).unwrap_or(0)
+        #[cfg(test)]
+        let test_owner = TEST_OWNER.with(|o| o.get());
+        #[cfg(not(test))]
+        let test_owner = 0isize;
+        if test_owner != 0 {
+            test_owner
+        } else {
+            crate::desk::desktop_host().map(|h| h.0 as isize).unwrap_or(0)
+        }
     } else {
         0
     };
@@ -363,20 +443,23 @@ fn sync_desktop_layer() {
         // Find the lowest non-managed window immediately above host so we stay above host
         // without jumping over normal application windows when the user merely clicked the desktop.
         let mut prev = GetWindow(host, GW_HWNDPREV).unwrap_or_default();
+        let mut steps = 0usize;
         while !prev.is_invalid()
+            && steps < 4096
             && lookup(prev).is_some_and(|g| z_layer(g.kind.get(), g.pinned.get()).is_some())
         {
+            steps += 1;
             prev = GetWindow(prev, GW_HWNDPREV).unwrap_or_default();
         }
-        let anchor = if prev.is_invalid() { HWND_TOP } else { prev };
-        REORDERING.with(|r| r.set(true));
-        for (_, g) in &managed {
-            let hwnd = g.hwnd.get();
-            if IsWindowVisible(hwnd).as_bool() {
-                let _ = SetWindowPos(hwnd, Some(anchor), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        let anchor = if prev.is_invalid() || steps >= 4096 { HWND_TOP } else { prev };
+        with_reordering(|| {
+            for (_, g) in &managed {
+                let hwnd = g.hwnd.get();
+                if IsWindowVisible(hwnd).as_bool() {
+                    let _ = SetWindowPos(hwnd, Some(anchor), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
             }
-        }
-        REORDERING.with(|r| r.set(false));
+        });
     }
 }
 
@@ -393,14 +476,53 @@ fn restore_desktop_bottom() {
     // Pinned panels (layer 2) go to HWND_BOTTOM first, then tiles (layer 1) go beneath them.
     managed.sort_by_key(|(layer, _)| std::cmp::Reverse(*layer));
     unsafe {
-        REORDERING.with(|r| r.set(true));
-        for (_, g) in &managed {
-            let hwnd = g.hwnd.get();
+        with_reordering(|| {
+            for (_, g) in &managed {
+                let hwnd = g.hwnd.get();
+                if IsWindowVisible(hwnd).as_bool() {
+                    let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+        });
+    }
+}
+
+/// Coalesces sleep-resume and display-change bursts into one delayed desktop reconciliation pass.
+pub(crate) fn schedule_desktop_reconcile() {
+    if offscreen() {
+        return;
+    }
+    if RECONCILE_PENDING.with(|p| p.replace(true)) {
+        return;
+    }
+    slint::Timer::single_shot(Duration::from_millis(250), || {
+        RECONCILE_PENDING.with(|p| p.set(false));
+        reconcile_desktop_layer();
+    });
+}
+
+/// Re-sync desktop owner, Show Desktop state, Z-order, drag state, and window repaints after wake or display change.
+fn reconcile_desktop_layer() {
+    if offscreen() {
+        return;
+    }
+    let sd = unsafe { is_desktop_hwnd(GetForegroundWindow()) };
+    SHOW_DESKTOP.with(|v| v.set(sd));
+    if sd {
+        sync_desktop_layer();
+    } else {
+        restore_desktop_bottom();
+    }
+    let live: Vec<Rc<GfWindow>> = ALL.with(|v| v.borrow().iter().filter_map(|w| w.upgrade()).collect());
+    for g in live {
+        g.drag.set(None);
+        g.tracking.set(false);
+        let hwnd = g.hwnd.get();
+        unsafe {
             if IsWindowVisible(hwnd).as_bool() {
-                let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                let _ = InvalidateRect(Some(hwnd), None, false);
             }
         }
-        REORDERING.with(|r| r.set(false));
     }
 }
 
@@ -481,9 +603,12 @@ pub fn set_pinned(window: &slint::Window, on: bool) {
         unsafe {
             if SHOW_DESKTOP.with(|v| v.get()) {
                 sync_desktop_layer();
+            } else if IsWindowVisible(hwnd).as_bool() {
+                restore_desktop_bottom();
             } else {
-                let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                let _ = PostMessageW(Some(hwnd), WM_TILES_DOWN, WPARAM(0), LPARAM(0));
+                with_reordering(|| {
+                    let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                });
             }
             SendMessageW(hwnd, WM_NCACTIVATE, Some(WPARAM(1)), Some(LPARAM(0)));
         }
@@ -737,18 +862,113 @@ pub enum DropEv<'a> {
 
 type DropFn = Rc<dyn Fn(DropEv) -> bool>;
 
+/// Whether UIPI blocks OLE `IDropTarget` from the desktop host to our process.
+/// High-integrity (Administrator) windows cannot receive OLE drops from medium-integrity Explorer.
+pub(crate) fn uipi_blocks_ole_drop(my_il: Option<u32>, host_il: Option<u32>) -> bool {
+    match (my_il, host_il) {
+        (Some(my), Some(host)) => my > host,
+        (Some(my), None) => my > 0x2000,
+        _ => false,
+    }
+}
+
+fn process_integrity_level(proc: windows::Win32::Foundation::HANDLE) -> Option<u32> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{
+        GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel,
+        TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+    };
+    use windows::Win32::System::Threading::OpenProcessToken;
+    unsafe {
+        let mut tok = HANDLE::default();
+        if OpenProcessToken(proc, TOKEN_QUERY, &mut tok).is_err() {
+            return None;
+        }
+        let mut need = 0u32;
+        let _ = GetTokenInformation(tok, TokenIntegrityLevel, None, 0, &mut need);
+        let il = if need >= std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32 {
+            let mut buf = vec![0u8; need as usize];
+            if GetTokenInformation(
+                tok,
+                TokenIntegrityLevel,
+                Some(buf.as_mut_ptr() as *mut _),
+                need,
+                &mut need,
+            )
+            .is_ok()
+            {
+                let tml = &*(buf.as_ptr() as *const TOKEN_MANDATORY_LABEL);
+                let sid = tml.Label.Sid;
+                if !sid.is_invalid() {
+                    let count = *GetSidSubAuthorityCount(sid) as u32;
+                    (count > 0).then(|| *GetSidSubAuthority(sid, count - 1))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let _ = CloseHandle(tok);
+        il
+    }
+}
+
+fn needs_uipi_drop_fallback() -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    let my_il = unsafe { process_integrity_level(GetCurrentProcess()) };
+    let host_il = crate::desk::desktop_host().and_then(|host| unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(host, Some(&mut pid));
+        if pid == 0 {
+            return None;
+        }
+        let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let il = process_integrity_level(proc);
+        let _ = CloseHandle(proc);
+        il
+    });
+    uipi_blocks_ole_drop(my_il, host_il)
+}
+
+fn enable_legacy_drop(hwnd: HWND) {
+    const WM_COPYGLOBALDATA: u32 = 0x0049;
+    unsafe {
+        for msg in [WM_DROPFILES, WM_COPYDATA, WM_COPYGLOBALDATA] {
+            let _ = ChangeWindowMessageFilterEx(hwnd, msg, MSGFLT_ALLOW, None);
+        }
+        windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
+    }
+}
+
 /// Accept files dragged in from other apps on this window. Headless test: callback only (scripts call
 /// drop_at), no OLE registration (invisible click-through windows are no real drop targets).
 pub fn enable_drop(window: &slint::Window, f: impl Fn(DropEv) -> bool + 'static) {
     let Some(g) = find(window) else { return };
     *g.on_drop.borrow_mut() = Some(Rc::new(f));
-    if offscreen() || g.drop_reg.get() {
+    if offscreen() || g.drop_reg.get() != DropMode::None {
         return;
     }
-    let t: windows::Win32::System::Ole::IDropTarget = DropTarget::new(g.hwnd.get()).into();
-    if unsafe { windows::Win32::System::Ole::RegisterDragDrop(g.hwnd.get(), &t) }.is_ok() {
-        g.drop_reg.set(true);
+    let hwnd = g.hwnd.get();
+    if !needs_uipi_drop_fallback() {
+        let t: windows::Win32::System::Ole::IDropTarget = DropTarget::new(hwnd).into();
+        match unsafe { windows::Win32::System::Ole::RegisterDragDrop(hwnd, &t) } {
+            Ok(()) => {
+                g.drop_reg.set(DropMode::Ole);
+                return;
+            }
+            Err(e) => {
+                eprintln!("glass-folders: RegisterDragDrop failed ({e}); falling back to WM_DROPFILES");
+            }
+        }
     }
+    enable_legacy_drop(hwnd);
+    g.drop_reg.set(DropMode::Legacy);
 }
 
 /// Same path as a real drop, without OLE (script `extdrop`). False = window unknown / nothing taken.
@@ -765,12 +985,29 @@ fn drop_fn(hwnd: HWND) -> Option<(Rc<GfWindow>, DropFn)> {
     Some((g, f))
 }
 
+fn query_hdrop_files(h: windows::Win32::UI::Shell::HDROP) -> Vec<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::UI::Shell::DragQueryFileW;
+    let mut out = Vec::new();
+    unsafe {
+        let n = DragQueryFileW(h, u32::MAX, None);
+        for i in 0..n {
+            let len = DragQueryFileW(h, i, None) as usize;
+            let mut buf = vec![0u16; len + 1];
+            let got = DragQueryFileW(h, i, Some(&mut buf)) as usize;
+            if got > 0 {
+                out.push(PathBuf::from(std::ffi::OsString::from_wide(&buf[..got])));
+            }
+        }
+    }
+    out
+}
+
 /// Files of a CF_HDROP data object (empty = no files: text, links, ...).
 fn hdrop_files(data: &windows::Win32::System::Com::IDataObject) -> Vec<PathBuf> {
-    use std::os::windows::ffi::OsStringExt;
     use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
     use windows::Win32::System::Ole::{ReleaseStgMedium, CF_HDROP};
-    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+    use windows::Win32::UI::Shell::HDROP;
     let fmt = FORMATETC {
         cfFormat: CF_HDROP.0,
         ptd: std::ptr::null_mut(),
@@ -778,24 +1015,53 @@ fn hdrop_files(data: &windows::Win32::System::Com::IDataObject) -> Vec<PathBuf> 
         lindex: -1,
         tymed: TYMED_HGLOBAL.0 as u32,
     };
+    unsafe {
+        let Ok(mut m) = data.GetData(&fmt) else { return Vec::new() };
+        let out = if m.tymed == TYMED_HGLOBAL.0 as u32 {
+            query_hdrop_files(HDROP(m.u.hGlobal.0))
+        } else {
+            Vec::new()
+        };
+        ReleaseStgMedium(&mut m);
+        out
+    }
+}
+
+/// Fallback shell item paths (handles `CFSTR_SHELLIDLIST` / long paths when `CF_HDROP` is missing).
+fn shell_item_files(data: &windows::Win32::System::Com::IDataObject) -> Vec<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::{
+        IShellItemArray, SHCreateShellItemArrayFromDataObject, SIGDN_FILESYSPATH,
+    };
     let mut out = Vec::new();
     unsafe {
-        let Ok(mut m) = data.GetData(&fmt) else { return out };
-        if m.tymed == TYMED_HGLOBAL.0 as u32 {
-            let h = HDROP(m.u.hGlobal.0);
-            let n = DragQueryFileW(h, u32::MAX, None);
-            for i in 0..n {
-                let len = DragQueryFileW(h, i, None) as usize;
-                let mut buf = vec![0u16; len + 1];
-                let got = DragQueryFileW(h, i, Some(&mut buf)) as usize;
-                if got > 0 {
-                    out.push(PathBuf::from(std::ffi::OsString::from_wide(&buf[..got])));
+        let Ok(arr) = SHCreateShellItemArrayFromDataObject::<_, IShellItemArray>(data) else {
+            return out;
+        };
+        let Ok(n) = arr.GetCount() else { return out };
+        for i in 0..n {
+            if let Ok(item) = arr.GetItemAt(i) {
+                if let Ok(pw) = item.GetDisplayName(SIGDN_FILESYSPATH) {
+                    if let Ok(s) = pw.to_string() {
+                        if !s.is_empty() {
+                            out.push(PathBuf::from(s));
+                        }
+                    }
+                    CoTaskMemFree(Some(pw.0 as _));
                 }
             }
         }
-        ReleaseStgMedium(&mut m);
     }
     out
+}
+
+fn data_object_files(data: &windows::Win32::System::Com::IDataObject) -> Vec<PathBuf> {
+    let files = hdrop_files(data);
+    if !files.is_empty() {
+        files
+    } else {
+        shell_item_files(data)
+    }
 }
 
 /// OLE drop target of one window. Files are read on enter; the app callback decides (see DropEv).
@@ -878,7 +1144,8 @@ impl windows::Win32::System::Ole::IDropTarget_Impl for DropTarget_Impl {
         pt: &windows::Win32::Foundation::POINTL,
         effect: *mut windows::Win32::System::Ole::DROPEFFECT,
     ) -> windows::core::Result<()> {
-        *self.files.borrow_mut() = data.ok().map(hdrop_files).unwrap_or_default();
+        let files = data.ok().map(data_object_files).unwrap_or_default();
+        *self.files.borrow_mut() = files;
         unsafe {
             self.over(keys, pt, effect);
             if let (Some(h), Ok(d), false) = (&self.helper, data.ok(), effect.is_null()) {
@@ -922,7 +1189,8 @@ impl windows::Win32::System::Ole::IDropTarget_Impl for DropTarget_Impl {
     ) -> windows::core::Result<()> {
         use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_NONE};
         if let Ok(d) = data.ok() {
-            *self.files.borrow_mut() = hdrop_files(d);
+            let files = data_object_files(d);
+            *self.files.borrow_mut() = files;
         }
         unsafe {
             self.over(keys, pt, effect);
@@ -976,7 +1244,8 @@ impl GfWindow {
             zdib: RefCell::new(None),
             glide: RefCell::new(None),
             on_drop: RefCell::new(None),
-            drop_reg: Cell::new(false),
+            drop_reg: Cell::new(DropMode::None),
+            tiles_down_queued: Cell::new(false),
         });
         WINDOWS.with(|m| m.borrow_mut().insert(hwnd.0 as isize, Rc::downgrade(&me)));
         ALL.with(|v| v.borrow_mut().push(Rc::downgrade(&me)));
@@ -986,6 +1255,15 @@ impl GfWindow {
         }
         me.window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
         Ok(me)
+    }
+
+    fn schedule_tiles_down(&self) {
+        if !self.tiles_down_queued.replace(true) {
+            let ok = unsafe { PostMessageW(Some(self.hwnd.get()), WM_TILES_DOWN, WPARAM(0), LPARAM(0)) }.is_ok();
+            if !ok {
+                self.tiles_down_queued.set(false);
+            }
+        }
     }
 
     fn logical(&self, lp: LPARAM) -> LogicalPosition {
@@ -1130,12 +1408,18 @@ impl GfWindow {
         if !d.moved && self.kind.get() == Kind::Tile {
             // dragged tile goes over its neighbours (was: slid under them): the others step to the bottom
             let me = self.hwnd.get();
-            ALL.with(|v| {
-                for o in v.borrow().iter().filter_map(|w| w.upgrade()) {
-                    if o.kind.get() == Kind::Tile && o.hwnd.get() != me {
-                        unsafe {
-                            let _ = SetWindowPos(o.hwnd.get(), Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                        }
+            let others: Vec<HWND> = ALL.with(|v| {
+                v.borrow()
+                    .iter()
+                    .filter_map(|w| w.upgrade())
+                    .filter(|o| o.kind.get() == Kind::Tile && o.hwnd.get() != me)
+                    .map(|o| o.hwnd.get())
+                    .collect()
+            });
+            with_reordering(|| {
+                for hwnd in others {
+                    unsafe {
+                        let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     }
                 }
             });
@@ -1313,8 +1597,12 @@ impl WindowAdapter for GfWindow {
                 if tile {
                     if SHOW_DESKTOP.with(|v| v.get()) {
                         sync_desktop_layer();
+                    } else if self.pinned.get() {
+                        restore_desktop_bottom();
                     } else {
-                        let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                        with_reordering(|| {
+                            let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                        });
                     }
                     SendMessageW(hwnd, WM_NCACTIVATE, Some(WPARAM(1)), Some(LPARAM(0))); // never activated -> set NC-active once
                 } else {
@@ -1539,7 +1827,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_WINDOWPOSCHANGING if z_layer(g.kind.get(), g.pinned.get()).is_some() => {
             // keep tiles + pinned panels at the bottom in normal mode, or above desktop host during Win+D
-            if !REORDERING.with(|r| r.get()) {
+            if !is_reordering() {
                 let pos = &mut *(lp.0 as *mut WINDOWPOS);
                 if (pos.flags & SWP_NOZORDER).0 == 0 {
                     let sd = SHOW_DESKTOP.with(|v| v.get());
@@ -1548,7 +1836,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                             pos.hwndInsertAfter = HWND_BOTTOM;
                             if g.pinned.get() {
                                 // pinned panel went to the bottom: tiles go under it again (after this change lands)
-                                let _ = PostMessageW(Some(hwnd), WM_TILES_DOWN, WPARAM(0), LPARAM(0));
+                                g.schedule_tiles_down();
                             }
                         }
                         Some(ZPlace::AboveHost) => {
@@ -1562,14 +1850,27 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
         }
         WM_TILES_DOWN => {
+            g.tiles_down_queued.set(false);
+            #[cfg(test)]
+            TILES_DOWN_COUNT.with(|c| c.set(c.get() + 1));
             if SHOW_DESKTOP.with(|v| v.get()) {
                 sync_desktop_layer();
             } else {
-                for t in ALL.with(|v| v.borrow().iter().filter_map(|w| w.upgrade()).collect::<Vec<_>>()) {
-                    if t.kind.get() == Kind::Tile && IsWindowVisible(t.hwnd.get()).as_bool() {
-                        let _ = SetWindowPos(t.hwnd.get(), Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                let tiles: Vec<HWND> = ALL.with(|v| {
+                    v.borrow()
+                        .iter()
+                        .filter_map(|w| w.upgrade())
+                        .filter(|t| t.kind.get() == Kind::Tile)
+                        .map(|t| t.hwnd.get())
+                        .collect()
+                });
+                with_reordering(|| {
+                    for hwnd in tiles {
+                        if IsWindowVisible(hwnd).as_bool() {
+                            let _ = SetWindowPos(hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                        }
                     }
-                }
+                });
             }
             return LRESULT(0);
         }
@@ -1602,6 +1903,30 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         // log off / shut down: the process may be killed right after this returns -> restore now
         WM_ENDSESSION if wp.0 != 0 => {
             quit_now();
+            return LRESULT(0);
+        }
+        WM_POWERBROADCAST if is_power_resume(wp.0) => {
+            schedule_desktop_reconcile();
+        }
+        WM_DISPLAYCHANGE => {
+            schedule_desktop_reconcile();
+        }
+        WM_DROPFILES => {
+            use windows::Win32::UI::Shell::{DragFinish, DragQueryPoint, HDROP};
+            let hdrop = HDROP(wp.0 as *mut _);
+            let files = query_hdrop_files(hdrop);
+            let mut pt = POINT::default();
+            let _ = DragQueryPoint(hdrop, &mut pt);
+            DragFinish(hdrop);
+            if !files.is_empty() {
+                if let Some(f) = g.on_drop.borrow().clone() {
+                    let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+                    let (ux, uy) = g.unzoom(pt.x as f32, pt.y as f32);
+                    let s = g.scale.get();
+                    let _ = f(DropEv::Drop(ux / s, uy / s, &files, ctrl));
+                    let _ = f(DropEv::Leave);
+                }
+            }
             return LRESULT(0);
         }
         _ => {}
@@ -1695,7 +2020,15 @@ impl Platform for GfPlatform {
             }
         };
 
+        if !offscreen() {
+            SHOW_DESKTOP.with(|v| v.set(unsafe { is_desktop_hwnd(GetForegroundWindow()) }));
+        }
+
+        const MAX_MSG_BATCH: usize = 64;
         let mut msg = MSG::default();
+        let mut flush_guard = FlushGuard::default();
+        let mut last_paced: Option<Instant> = None;
+        let mut more_msgs = false;
         loop {
             slint::platform::update_timers_and_animations();
             let jobs: Vec<_> = std::mem::take(&mut *self.queue.lock().unwrap());
@@ -1720,7 +2053,7 @@ impl Platform for GfPlatform {
             });
             let next = slint::platform::duration_until_next_timer_update();
             let paced = animating || next.is_some_and(|d| d <= Duration::from_millis(12));
-            let timeout = if paced {
+            let timeout = if paced || more_msgs {
                 0
             } else {
                 next.map(|d| d.as_millis().min(u32::MAX as u128 - 1) as u32).unwrap_or(u32::MAX) // INFINITE
@@ -1729,15 +2062,35 @@ impl Platform for GfPlatform {
                 if timeout > 0 {
                     MsgWaitForMultipleObjects(None, false, timeout, QS_ALLINPUT);
                 }
+                more_msgs = false;
+                let mut count = 0usize;
                 while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                     if msg.message == WM_QUIT {
                         return Ok(());
                     }
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
+                    if self.quit.load(Ordering::SeqCst) {
+                        return Ok(());
+                    }
+                    count += 1;
+                    if count >= MAX_MSG_BATCH {
+                        more_msgs = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE).as_bool();
+                        break;
+                    }
                 }
-                if paced {
-                    let _ = DwmFlush();
+                if paced && !more_msgs {
+                    let flush_ok = DwmFlush().is_ok();
+                    let now = Instant::now();
+                    let loop_elapsed = last_paced.replace(now).map(|prev| now.saturating_duration_since(prev));
+                    if flush_guard.need_fallback(flush_ok, loop_elapsed) {
+                        let wait_ms = next.map(|d| d.as_millis().clamp(1, 16) as u32).unwrap_or(16);
+                        MsgWaitForMultipleObjects(None, false, wait_ms, QS_ALLINPUT);
+                        last_paced = Some(Instant::now());
+                    }
+                } else if !paced {
+                    flush_guard.reset();
+                    last_paced = None;
                 }
             }
         }
@@ -1888,4 +2241,177 @@ pub fn save_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> 
     enc.set_depth(png::BitDepth::Eight);
     let mut wr = enc.write_header().map_err(|e| e.to_string())?;
     wr.write_image_data(rgba).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+fn ensure_test_platform() {
+    static INIT_PLAT: std::sync::Once = std::sync::Once::new();
+    INIT_PLAT.call_once(|| {
+        let _ = slint::platform::set_platform(Box::new(GfPlatform::new()));
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn test_ole_register_drag_drop() {
+    std::thread::spawn(|| {
+        crate::win::com_init();
+        ensure_test_platform();
+        let w = GfWindow::new().unwrap();
+        let hwnd = w.hwnd.get();
+        let dt: windows::Win32::System::Ole::IDropTarget = DropTarget::new(hwnd).into();
+        unsafe {
+            windows::Win32::System::Ole::RegisterDragDrop(hwnd, &dt)
+                .expect("RegisterDragDrop must succeed on STA thread");
+            windows::Win32::System::Ole::RevokeDragDrop(hwnd)
+                .expect("RevokeDragDrop must succeed");
+        }
+        drop(w);
+    })
+    .join()
+    .unwrap();
+}
+
+#[cfg(test)]
+pub(crate) fn test_shared_owner_zorder_no_livelock() {
+    std::thread::spawn(|| {
+        ensure_test_platform();
+        unsafe {
+            unsafe extern "system" fn dummy_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+                unsafe { DefWindowProcW(h, m, w, l) }
+            }
+            let inst = GetModuleHandleW(None).unwrap();
+            let cls = w!("GfTestDummyWnd");
+            let wc = WNDCLASSEXW {
+                cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                lpfnWndProc: Some(dummy_proc),
+                hInstance: inst.into(),
+                lpszClassName: cls,
+                ..Default::default()
+            };
+            RegisterClassExW(&wc);
+            let owner = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                cls,
+                w!("TestOwner"),
+                WS_POPUP,
+                -32000,
+                -32000,
+                10,
+                10,
+                None,
+                None,
+                Some(inst.into()),
+                None,
+            )
+            .unwrap();
+            let other = CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                cls,
+                w!("TestOther"),
+                WS_POPUP,
+                -32000,
+                -32000,
+                10,
+                10,
+                None,
+                None,
+                Some(inst.into()),
+                None,
+            )
+            .unwrap();
+
+            struct TestOwnerGuard;
+            impl Drop for TestOwnerGuard {
+                fn drop(&mut self) {
+                    TEST_OWNER.with(|o| o.set(0));
+                }
+            }
+            TEST_OWNER.with(|o| o.set(owner.0 as isize));
+            let _owner_guard = TestOwnerGuard;
+
+            let pinned = GfWindow::new().unwrap();
+            pinned.kind.set(Kind::Panel);
+            pinned.pinned.set(true);
+            let t1 = GfWindow::new().unwrap();
+            t1.kind.set(Kind::Tile);
+            let t2 = GfWindow::new().unwrap();
+            t2.kind.set(Kind::Tile);
+            let t3 = GfWindow::new().unwrap();
+            t3.kind.set(Kind::Tile);
+
+            let managed_hwnds = [pinned.hwnd.get(), t1.hwnd.get(), t2.hwnd.get(), t3.hwnd.get()];
+            for h in managed_hwnds {
+                SetWindowLongPtrW(h, GWLP_HWNDPARENT, owner.0 as isize);
+                let _ = SetWindowPos(h, None, -32000, -32000, 10, 10, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            let _ = ShowWindow(owner, SW_SHOWNOACTIVATE);
+            let _ = ShowWindow(other, SW_SHOWNOACTIVATE);
+            for h in managed_hwnds {
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            }
+            restore_desktop_bottom();
+
+            let pump = |tag: &str| {
+                let mut msg = MSG::default();
+                let mut n = 0usize;
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                    n += 1;
+                    assert!(n < 200, "{tag}: Win32 message queue did not drain (possible livelock)");
+                }
+            };
+
+            pump("initial");
+            TILES_DOWN_COUNT.with(|c| c.set(0));
+
+            // 1. Clicking pinned panel tries to raise it to HWND_TOP
+            let _ = SetWindowPos(pinned.hwnd.get(), Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            pump("after pinned raise");
+
+            // 2. Wake / Explorer reordering desktop owner to HWND_BOTTOM
+            let _ = SetWindowPos(owner, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            pump("after owner reorder");
+
+            // 3. Dragging tile t1 puts sibling tiles t2, t3 to HWND_BOTTOM inside with_reordering
+            with_reordering(|| {
+                for h in [t2.hwnd.get(), t3.hwnd.get()] {
+                    let _ = SetWindowPos(h, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            });
+            pump("after tile drag reorder");
+
+            let count = TILES_DOWN_COUNT.with(|c| c.get());
+            assert!(count <= 4, "WM_TILES_DOWN exploded: {count}");
+
+            let mut order: Vec<isize> = Vec::new();
+            let mut cur = GetWindow(other, GW_HWNDFIRST).unwrap_or_default();
+            let mut steps = 0usize;
+            while !cur.is_invalid() && steps < 10_000 {
+                order.push(cur.0 as isize);
+                cur = GetWindow(cur, GW_HWNDNEXT).unwrap_or_default();
+                steps += 1;
+            }
+            let pos = |h: HWND| order.iter().position(|&x| x == h.0 as isize).expect("window missing from Z-order");
+            let p_other = pos(other);
+            let p_pinned = pos(pinned.hwnd.get());
+            let p_t1 = pos(t1.hwnd.get());
+            let p_t2 = pos(t2.hwnd.get());
+            let p_t3 = pos(t3.hwnd.get());
+            let p_owner = pos(owner);
+
+            assert!(p_other < p_pinned, "normal window ({p_other}) must stay above pinned panel ({p_pinned})");
+            assert!(p_pinned < p_t1 && p_pinned < p_t2 && p_pinned < p_t3, "pinned ({p_pinned}) must stay above tiles ({p_t1}, {p_t2}, {p_t3})");
+            assert!(p_t1 < p_owner && p_t2 < p_owner && p_t3 < p_owner, "tiles ({p_t1}, {p_t2}, {p_t3}) must stay above owner ({p_owner})");
+
+            drop(t3);
+            drop(t2);
+            drop(t1);
+            drop(pinned);
+            let _ = DestroyWindow(other);
+            let _ = DestroyWindow(owner);
+        }
+    })
+    .join()
+    .unwrap();
 }

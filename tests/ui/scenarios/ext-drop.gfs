@@ -41,3 +41,9 @@ shot after_panel_drop
 extdrop_deny panel 240 108 Work
 exists Work/Tools/loose.bat
 exists Work/Docs/alpha.bat
+# regular file (not a shortcut): accepted and visible on tile
+extdrop tile Games note.txt
+wait 300
+missing note.txt
+exists Games/note.txt
+tileitem Games note.txt

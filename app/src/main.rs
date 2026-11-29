@@ -164,8 +164,8 @@ fn main() -> Result<(), slint::PlatformError> {
         Ok("0") => false,
         _ => script.is_some(),
     });
-    slint::platform::set_platform(Box::new(plat::GfPlatform::new())).expect("platform");
     win::com_init();
+    slint::platform::set_platform(Box::new(plat::GfPlatform::new())).expect("platform");
     // any crash: give the user their desktop icons back
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |i| {
@@ -1448,7 +1448,7 @@ fn enable_tile_drop(t: &Tile, dir: &Path) {
             }
             plat::DropEv::Drop(_, _, files, copy) => {
                 t.set_drop_hot(false);
-                !handle_external_drop(&d, files, copy).is_empty()
+                handle_external_drop(&d, files, copy)
             }
         }
     });
@@ -1479,7 +1479,7 @@ fn enable_panel_drop(panel: &Panel, app: &Shared) {
             }
             plat::DropEv::Drop(x, y, files, copy) => {
                 let Some((dir, _, _)) = panel_drop_dir(&p, &a, x, y) else { return false };
-                !handle_external_drop(&dir, files, copy).is_empty()
+                handle_external_drop(&dir, files, copy)
             }
         }
     });
@@ -1512,9 +1512,33 @@ fn tile_root(p: &Path) -> Option<PathBuf> {
     g().tiles.borrow().iter().map(|(d, _)| d).find(|d| !model::can_drop_into(d, p)).cloned()
 }
 
+fn rehide_if_kept(released: &[PathBuf]) {
+    for r in released {
+        if r.exists() {
+            let home = g().set.borrow().homes.get(&*r.to_string_lossy()).map(|[x, y]| POINT { x: *x, y: *y });
+            if let Some(h) = home {
+                desk::hide_folder(r, h);
+            }
+        }
+    }
+}
+
+fn refresh_drop_roots(srcs: &[PathBuf], dst: &Path) {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for p in srcs.iter().map(PathBuf::as_path).chain([dst]) {
+        if let Some(r) = tile_root(p).filter(|r| !roots.contains(r)) {
+            roots.push(r);
+        }
+    }
+    for r in &roots {
+        refresh_folder(r);
+    }
+}
+
 /// Files dropped from outside into folder `dst` (move, or copy with Ctrl). Refreshes the target and
-/// source folders (tiles + open windows); a tiled folder moved away loses its tile. Returns new paths.
-pub(crate) fn handle_external_drop(dst: &Path, srcs: &[PathBuf], copy: bool) -> Vec<PathBuf> {
+/// source folders (tiles + open windows); a tiled folder moved away loses its tile. Returns true if
+/// anything moved or was queued for Shell move (e.g. Public Desktop UAC fallback).
+pub(crate) fn handle_external_drop(dst: &Path, srcs: &[PathBuf], copy: bool) -> bool {
     let desktop = win::desktop_dir();
     // a tiled folder moved into another one: its icon was hidden by us -> visible again where it lands
     let released: Vec<PathBuf> = if copy {
@@ -1529,32 +1553,38 @@ pub(crate) fn handle_external_drop(dst: &Path, srcs: &[PathBuf], copy: bool) -> 
     for r in &released {
         desk::forget_folder(r);
     }
-    let out = model::external_drop(srcs, dst, &desktop, copy);
-    for r in &released {
-        if r.exists() {
-            // move failed: still ours, hide again
-            let home = g().set.borrow().homes.get(&*r.to_string_lossy()).map(|[x, y]| POINT { x: *x, y: *y });
-            if let Some(h) = home {
-                desk::hide_folder(r, h);
+    let res = model::external_drop_ex(srcs, dst, &desktop, copy);
+    let (pending_released, done_released): (Vec<PathBuf>, Vec<PathBuf>) = released
+        .into_iter()
+        .partition(|r| res.needs_shell.iter().any(|s| model::same_path(r, s)));
+    rehide_if_kept(&done_released);
+    if !res.moved.is_empty() {
+        refresh_drop_roots(srcs, dst);
+        if done_released.iter().any(|r| !r.exists()) {
+            sync_desktop(&desktop); // its tile goes away now, not on the watcher's next tick
+        }
+    }
+    let queued_shell = !res.needs_shell.is_empty() && !plat::offscreen();
+    if queued_shell {
+        let needs = res.needs_shell;
+        let dst = dst.to_path_buf();
+        // Defer outside IDropTarget::Drop so Explorer's DoDragDrop loop unblocks before any UAC prompt.
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            g().modal.set(true);
+            let ok = shell::move_items(&needs, &dst);
+            g().modal.set(false);
+            rehide_if_kept(&pending_released);
+            if ok || needs.iter().any(|p| !p.exists()) {
+                refresh_drop_roots(&needs, &dst);
+                if pending_released.iter().any(|r| !r.exists()) {
+                    sync_desktop(&desktop);
+                }
             }
-        }
+        });
+    } else if !pending_released.is_empty() {
+        rehide_if_kept(&pending_released);
     }
-    if out.is_empty() {
-        return out;
-    }
-    let mut roots: Vec<PathBuf> = Vec::new();
-    for p in srcs.iter().map(PathBuf::as_path).chain([dst]) {
-        if let Some(r) = tile_root(p).filter(|r| !roots.contains(r)) {
-            roots.push(r);
-        }
-    }
-    for r in &roots {
-        refresh_folder(r);
-    }
-    if !released.is_empty() {
-        sync_desktop(&desktop); // its tile goes away now, not on the watcher's next tick
-    }
-    out
+    !res.moved.is_empty() || queued_shell
 }
 
 // ---------- desktop folders made / deleted / renamed / changed while running ----------

@@ -19,8 +19,9 @@ use windows::Win32::System::WindowsProgramming::{
 };
 use windows::Win32::UI::Shell::{
     FileOperation, IFileOperation, IShellItem, IShellLinkW, PickIconDlg, SHChangeNotify,
-    SHCreateItemFromParsingName, ShellExecuteW, ShellLink, FOF_ALLOWUNDO,
-    FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, SHCNE_UPDATEITEM, SHCNF_PATHW,
+    SHCreateItemFromParsingName, ShellExecuteW, ShellLink, FOFX_ADDUNDORECORD,
+    FOFX_SHOWELEVATIONPROMPT, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOCONFIRMMKDIR,
+    FOF_NOERRORUI, FOF_RENAMEONCOLLISION, FOF_SILENT, SHCNE_UPDATEITEM, SHCNF_PATHW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO, SW_SHOWNORMAL,
@@ -47,6 +48,50 @@ pub fn recycle(path: &Path) -> bool {
         return false;
     }
     !path.exists()
+}
+
+/// Move `srcs` into `dst_dir` via Windows Shell `IFileOperation` (handles Public Desktop UAC elevation
+/// and cross-volume directories). Intentionally leaves Windows elevation/error UI enabled when needed.
+pub fn move_items(srcs: &[PathBuf], dst_dir: &Path) -> bool {
+    if srcs.is_empty() {
+        return false;
+    }
+    let res: windows::core::Result<bool> = unsafe {
+        (|| {
+            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+            let flags = FOF_ALLOWUNDO
+                | FOF_RENAMEONCOLLISION
+                | FOF_NOCONFIRMMKDIR
+                | FOFX_SHOWELEVATIONPROMPT
+                | FOFX_ADDUNDORECORD;
+            op.SetOperationFlags(flags)?;
+            let dst_h = HSTRING::from(dst_dir.as_os_str());
+            let dst_item: IShellItem = SHCreateItemFromParsingName(&dst_h, None)?;
+            let mut queued = 0usize;
+            for src in srcs {
+                if std::fs::symlink_metadata(src).is_err() {
+                    continue;
+                }
+                let src_h = HSTRING::from(src.as_os_str());
+                let item: IShellItem = SHCreateItemFromParsingName(&src_h, None)?;
+                op.MoveItem(&item, &dst_item, PCWSTR::null(), None)?;
+                queued += 1;
+            }
+            if queued == 0 {
+                return Ok(false);
+            }
+            op.PerformOperations()?;
+            let aborted = op.GetAnyOperationsAborted().is_ok_and(|b| b.as_bool());
+            Ok(!aborted)
+        })()
+    };
+    match res {
+        Ok(ok) => ok,
+        Err(e) => {
+            eprintln!("glass-folders: move_items -> {}: {e}", dst_dir.display());
+            false
+        }
+    }
 }
 
 /// Rename `path` keeping its extension. Strips invalid Windows filename chars.

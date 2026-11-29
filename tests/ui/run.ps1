@@ -84,7 +84,7 @@ function Add-Fixture($dir, $names) {
     }
     if ($names -contains 'extdrop') {
         # loose desktop files = things dragged in from outside
-        foreach ($f in 'loose.bat', 'copyme.bat') { 'rem test' | Set-Content (Join-Path $dir $f) }
+        foreach ($f in 'loose.bat', 'copyme.bat', 'note.txt') { 'rem test' | Set-Content (Join-Path $dir $f) }
     }
     if ($names -contains 'bottom-tile') {
         # Place small 2x2 Games tile near the bottom edge of work_area so opening the 802+px Settings page

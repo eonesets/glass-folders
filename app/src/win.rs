@@ -380,6 +380,7 @@ unsafe extern "system" fn tray_wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         if st.taskbar_msg != 0 && msg == st.taskbar_msg && st.active.get() {
             let _ = Shell_NotifyIconW(NIM_ADD, &st.nid);
+            crate::plat::schedule_desktop_reconcile();
             return LRESULT(0);
         }
     }

@@ -125,8 +125,11 @@ fn is_item(p: &Path) -> bool {
     if p.is_dir() {
         return true;
     }
-    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    matches!(ext.as_str(), "lnk" | "url" | "exe" | "appref-ms" | "bat" | "cmd")
+    let name = file_name(p).unwrap_or_default();
+    !name.is_empty()
+        && !name.eq_ignore_ascii_case(CFG)
+        && !name.eq_ignore_ascii_case("desktop.ini")
+        && !name.eq_ignore_ascii_case("thumbs.db")
 }
 
 fn sorted_entries(dir: &Path) -> Vec<PathBuf> {
@@ -239,8 +242,8 @@ fn numbered(stem: &str, ext: Option<&str>, n: u32) -> String {
 /// Rename/move without ever replacing an existing target (std::fs::rename replaces files on Windows).
 fn move_no_replace(src: &Path, dst: &Path) -> std::io::Result<()> {
     use windows::core::HSTRING;
-    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
-    unsafe { MoveFileExW(&HSTRING::from(src.as_os_str()), &HSTRING::from(dst.as_os_str()), MOVE_FILE_FLAGS(0)) }
+    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_COPY_ALLOWED};
+    unsafe { MoveFileExW(&HSTRING::from(src.as_os_str()), &HSTRING::from(dst.as_os_str()), MOVEFILE_COPY_ALLOWED) }
         .map_err(|e| std::io::Error::from_raw_os_error((e.code().0 & 0xffff) as i32))
 }
 
@@ -255,7 +258,18 @@ pub fn move_into(src: &Path, dst_dir: &Path) -> std::io::Result<PathBuf> {
         (src.file_stem(), src.extension().map(|e| e.to_string_lossy().into_owned()))
     };
     let stem = stem.map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    move_unique(src, dst_dir, &stem, ext.as_deref(), |_| true)
+    match move_unique(src, dst_dir, &stem, ext.as_deref(), |_| true) {
+        Ok(p) => Ok(p),
+        Err(e) if e.raw_os_error() == Some(17) && src.is_dir() => {
+            let copied = copy_into(src, dst_dir)?;
+            if let Err(rm_err) = fs::remove_dir_all(src) {
+                let _ = fs::remove_dir_all(&copied);
+                return Err(rm_err);
+            }
+            Ok(copied)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Try target names stem, "stem (2)"... in dir until one is free. `ok` filters names we must not use.
@@ -412,40 +426,61 @@ fn desk_root(dir: &Path, desktop: &Path) -> Option<PathBuf> {
     Some(desktop.join(abs.components().nth(k.len())?))
 }
 
+#[derive(Debug, Default, Clone)]
+pub struct DropResult {
+    pub moved: Vec<PathBuf>,
+    pub needs_shell: Vec<PathBuf>,
+}
+
+pub fn is_shell_fallback_err(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::PermissionDenied
+        || matches!(e.raw_os_error(), Some(5 | 17 | 32))
+}
+
 /// Files / folders dragged in from outside (Explorer, the desktop) dropped into `dst_dir`.
 /// Move (copy = false) or copy each source; skips missing ones and a folder into itself / its subfolder.
 /// Move within its own folder = no-op. A shortcut moved out of a desktop folder takes its launch count
 /// along (under its final name); the source folder forgets it (order, emptied group).
-/// Returns where each accepted item is now.
-pub fn external_drop(srcs: &[PathBuf], dst_dir: &Path, desktop: &Path, copy: bool) -> Vec<PathBuf> {
-    let mut out = Vec::new();
+/// Returns moved paths and items that need an elevated/Shell move fallback (`needs_shell`).
+pub fn external_drop_ex(srcs: &[PathBuf], dst_dir: &Path, desktop: &Path, copy: bool) -> DropResult {
+    let mut res = DropResult::default();
     for src in srcs {
         if fs::symlink_metadata(src).is_err() || !can_drop_into(src, dst_dir) {
             continue;
         }
         if copy {
             match copy_into(src, dst_dir) {
-                Ok(p) => out.push(p),
+                Ok(p) => res.moved.push(p),
                 Err(e) => eprintln!("glass-folders: copy {} -> {}: {e}", src.display(), dst_dir.display()),
             }
             continue;
         }
         let parent = src.parent().map(Path::to_path_buf).unwrap_or_default();
         if same_path(&parent, dst_dir) {
-            out.push(src.clone()); // already there
+            res.moved.push(src.clone()); // already there
             continue;
         }
         let moved = match move_into(src, dst_dir) {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("glass-folders: move {} -> {}: {e}", src.display(), dst_dir.display());
+                if is_shell_fallback_err(&e) {
+                    res.needs_shell.push(src.clone());
+                }
                 continue;
             }
         };
         carry_uses(&parent, src, &moved, dst_dir, desktop);
-        out.push(moved);
+        res.moved.push(moved);
     }
-    out
+    res
+}
+
+/// Files / folders dragged in from outside (Explorer, the desktop) dropped into `dst_dir`.
+/// Returns where each accepted item is now (see `external_drop_ex` for shell-fallback items).
+#[cfg(test)]
+pub fn external_drop(srcs: &[PathBuf], dst_dir: &Path, desktop: &Path, copy: bool) -> Vec<PathBuf> {
+    external_drop_ex(srcs, dst_dir, desktop, copy).moved
 }
 
 /// After `src` (in folder `parent`) moved to `moved` (in `dst_dir`): launch count + group order follow.

@@ -1,8 +1,8 @@
-Кратко: приложение «стеклянные папки» для рабочего стола. Вышла версия 1.1 (релиз v1.1.0 на GitHub): перетаскивание файлов из Проводника/со стола в плитки и группы, автоподхват новых/удалённых папок, иконка в трее + автозапуск с Windows, защита плиток при Win+D, кэш снимка для мгновенного открытия больших папок, обновлённые цветные GIF в README.
+Кратко: приложение «стеклянные папки» для рабочего стола. Вышла версия 1.1.1 (релиз v1.1.1 на GitHub, исправления багов): перетаскивание файлов из Проводника/со стола в плитки и группы, автоподхват новых/удалённых папок, иконка в трее + автозапуск с Windows, защита плиток при Win+D, кэш снимка для мгновенного открытия больших папок, обновлённые цветные GIF в README.
 Ждём: отзывы пользователя после 1.1.
 
 # glass-folders — STATUS
-Updated: 2026-11-26 (v1.1.0 released: github.com/eonesets/glass-folders/releases/tag/v1.1.0)
+Updated: 2026-11-30 (v1.1.1 released: github.com/eonesets/glass-folders/releases/tag/v1.1.1)
 Progress: 96%
 
 ## Done
@@ -94,6 +94,8 @@ Progress: 96%
   tests/ui/run.ps1 (demo desktop + own APPDATA in %TEMP%), scenarios open-close, drag-item, hover-hint: all PASS.
   tests/ui/idle.ps1 = guard for rare real-input checks (abort if user idle < 120 s).
 
+- v1.1.1 (2026-11-30): bug-fix release. External drop fixed (Public Desktop, regular files, UIPI); wake / display change / Win+D Z-order stability. 76 unit + 10 UI scenarios PASS.
+
 - v1.1.0 (2026-11-26):
   - Zoom animation & perf: exact per-edge zoom_rect, aspect-preserving scale_pixels, ZoomSnap cache during open/close (big folders <=3 renders), Settings always clamped inside work area.
   - External drag-and-drop (OLE IDropTarget): drop files/shortcuts from Desktop or Explorer onto tiles or folder groups (Ctrl = copy, launch counts follow, self-drop refused).
@@ -104,7 +106,7 @@ Progress: 96%
   - Tests: 66 unit tests (v11_tests.rs + model), 10 headless UI scenarios, 3 guard process tests — all PASS.
 
 ## Next
-- v1.1.0 ready for GitHub release. Next: feedback, fixes.
+- v1.1.1 released. Next: feedback, fixes.
 - Guard: killing app AND guard together (taskkill /IM glass-folders.exe /F) still leaves folders hidden until next start.
   Task Manager shows 2 glass-folders.exe while folders are hidden (app + guard, guard ~1 MB, 0 CPU).
 - Shortcut rename: renamed item re-sorts by name (keeps place only if the group has a saved order).

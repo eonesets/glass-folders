@@ -10,6 +10,7 @@ mod icons;
 mod model;
 mod plat;
 mod guard;
+mod hide;
 mod script;
 mod shell;
 mod watch;
@@ -233,21 +234,10 @@ fn main() -> Result<(), slint::PlatformError> {
     desk::restore_folders(&killed);
 
     icons::on_ready(icons_ready);
-    let homes = make_tiles(&desktop, &killed)?;
+    let native = make_tiles(&desktop, &killed)?;
     prefetch_icons();
-    // tiles stand where the folders were -> hide the folder icons (dev: GF_KEEP_ICONS=1 keeps them).
-    // Spots saved first: a killed run gets them back on next start.
-    if std::env::var("GF_KEEP_ICONS").is_err() && script.is_none() && !homes.is_empty() {
-        {
-            let mut s = g().set.borrow_mut();
-            s.homes = homes.iter().map(|(k, p)| (k.to_string_lossy().into_owned(), [p.x, p.y])).collect();
-            model::save_settings(&s);
-        }
-        desk::hide_folders(homes);
-        // killed (Task Manager, crash): a separate small process puts the folders back at once
-        guard::start();
-        g().guard_on.set(true);
-    }
+    // tiles stand where the folders were -> hide the folder icons (dev: GF_KEEP_ICONS=1 keeps them)
+    hide::start(&native);
     // folders made / deleted / renamed / changed on the desktop while running: tiles follow
     start_watcher(desktop.clone());
     // taskkill / Task Manager "End task" (WM_CLOSE to our windows), log off / shut down: folders back, then quit
@@ -1152,14 +1142,13 @@ pub(crate) fn set_opt(key: &str, v: i32) {
 
 /// Desktop tiles: one per folder on Desktop. Place: saved rect; else where the folder icon stands
 /// on the desktop (first run); else a column at the right edge. Never on top of another tile.
-/// Returns home spots of the folder icons (to park them away while tiles stand in).
+/// Returns spots of the desktop icons known so far (Explorer may still be loading at Windows start).
 fn make_tiles(desktop: &Path, killed: &HashMap<PathBuf, POINT>) -> Result<HashMap<PathBuf, POINT>, slint::PlatformError> {
-    let mut native = desk::icon_positions();
+    let mut native = desk::icon_positions().unwrap_or_default();
     // killed run: its saved spots win (icon may not be back on the desktop yet)
     for (k, p) in killed {
         native.insert(k.clone(), *p);
     }
-    let mut homes = HashMap::new();
     // dev: GF_DUMP_ICONS=file writes where Explorer has each desktop icon
     if let Ok(out) = std::env::var("GF_DUMP_ICONS") {
         let txt: String = native.iter().map(|(p, pt)| format!("{}\t{}\t{}\n", p.display(), pt.x, pt.y)).collect();
@@ -1176,31 +1165,25 @@ fn make_tiles(desktop: &Path, killed: &HashMap<PathBuf, POINT>) -> Result<HashMa
         .and_then(|v| v.split_once(',').map(|(a, b)| (a.parse::<i32>().unwrap_or(0), b.parse::<i32>().unwrap_or(0))));
 
     for (i, f) in folders.into_iter().enumerate() {
-        let dir = f.dir.clone();
-        let dev = dev_row.map(|(ax, ay)| (ax, ay, i));
-        if let Some(h) = add_tile(f, &native, &mut taken, dev)? {
-            homes.insert(dir, h);
-        }
+        add_tile(f, &native, &mut taken, dev_row.map(|(ax, ay)| (ax, ay, i)))?;
     }
-    Ok(homes)
+    Ok(native)
 }
 
 /// One desktop tile for folder `f` (wired, placed, shown unless pinned), pushed to g().tiles.
 /// Place: dev row; saved rect; else near the folder icon (`native`) / right column, never over `taken`.
-/// Returns the home spot of its folder icon (to hide it while the tile stands in), if known.
 fn add_tile(
     f: model::Folder,
     native: &HashMap<PathBuf, POINT>,
     taken: &mut Vec<RECT>,
     dev_row: Option<(i32, i32, usize)>,
-) -> Result<Option<POINT>, slint::PlatformError> {
+) -> Result<(), slint::PlatformError> {
     let dark = g().dark.get();
     let (glass, named, zoom) = {
         let s = g().set.borrow();
         (s.glass, s.tnames, s.zoom())
     };
     let wa = win::work_area();
-    let mut home = None;
     let dir = f.dir.clone();
     let t = Tile::new()?;
     plat::set_kind(t.window(), plat::Kind::Tile);
@@ -1281,12 +1264,6 @@ fn add_tile(
         (x, y, side_w, side_h)
     };
     taken.push(RECT { left: x, top: y, right: x + w, bottom: y + h });
-    if let Some(p) = native.get(&dir) {
-        home = Some(*p);
-    } else if std::env::var("GF_DESKTOP").is_ok() {
-        // dev demo desktop: Explorer does not show it, still hide/restore it (tests/ui/guard.ps1)
-        home = Some(POINT::default());
-    }
     t.window().set_size(PhysicalSize::new(w as u32, h as u32));
     t.window().set_position(PhysicalPosition::new(x, y));
     reblur(&t, dark, glass);
@@ -1308,7 +1285,7 @@ fn add_tile(
     }
     enable_tile_drop(&t, &dir);
     g().tiles.borrow_mut().push((dir, t));
-    Ok(home)
+    Ok(())
 }
 
 /// Snapped spot near `start` (physical px) where a w x h tile hits no taken rect.
@@ -1628,11 +1605,6 @@ fn refresh_folder(dir: &Path) {
     }
 }
 
-/// Real run (not a test, icons not kept on purpose): tiled folders' own desktop icons are hidden.
-fn hides_icons() -> bool {
-    std::env::var("GF_SCRIPT").is_err() && std::env::var("GF_KEEP_ICONS").is_err()
-}
-
 /// Tiles follow the desktop: new folders get a tile, deleted / renamed-away ones lose it,
 /// changed ones are re-read. Watcher and "refresh" call it.
 pub(crate) fn sync_desktop(desktop: &Path) {
@@ -1647,7 +1619,7 @@ fn sync_with(desktop: &Path, touched: Option<&[PathBuf]>) {
         remove_tile(d);
     }
     if !plan.added.is_empty() {
-        if hides_icons() && desk::renaming() {
+        if hide::hides_icons() && desk::renaming() {
             // the user is typing the new folder's name on the desktop: a tile would cover the box
             schedule_sync(None, 500);
         } else {
@@ -1693,8 +1665,7 @@ fn remove_tile(dir: &Path) {
 
 /// New desktop folders: tiles (near their icon, else a free spot), icons prefetched, folder icons hidden.
 fn add_tiles(dirs: &[PathBuf]) {
-    let hide = hides_icons();
-    let native = if std::env::var("GF_SCRIPT").is_ok() { HashMap::new() } else { desk::icon_positions() };
+    let native = if std::env::var("GF_SCRIPT").is_ok() { HashMap::new() } else { desk::icon_positions().unwrap_or_default() };
     let mut taken: Vec<RECT> = g().tiles.borrow().iter().filter_map(|(_, t)| plat::rect_of(t.window())).collect();
     let ipx = main_panel().map(|(p, _)| px(48.0, icon_scale(p.window()))).unwrap_or(48);
     for d in dirs {
@@ -1716,20 +1687,7 @@ fn add_tiles(dirs: &[PathBuf]) {
                 Err(e) => eprintln!("glass-folders: new panel: {e}"),
             }
         }
-        if hide {
-            // icon spot = where Explorer has it, else where the tile stands (restored there on quit)
-            let r = g().tiles.borrow().iter().find(|(x, _)| x == d).and_then(|(_, t)| plat::rect_of(t.window()));
-            let Some(home) = native.get(d).copied().or(r.map(|r| POINT { x: r.left, y: r.top })) else { continue };
-            {
-                let mut s = g().set.borrow_mut();
-                s.homes.insert(d.to_string_lossy().into_owned(), [home.x, home.y]);
-                model::save_settings(&s);
-            }
-            desk::hide_folder(d, home);
-            if !g().guard_on.replace(true) {
-                guard::start();
-            }
-        }
+        hide::hide_new(d, &native);
     }
 }
 

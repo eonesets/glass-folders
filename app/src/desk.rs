@@ -103,9 +103,10 @@ pub fn unhide_icon_layer() {
 }
 
 /// Run `f` for every item of the desktop shell view: (view, child pidl, full path, list view origin).
-fn each_item(mut f: impl FnMut(&IFolderView, *mut ITEMIDLIST, PathBuf, POINT)) {
+/// False = no desktop view (Explorer still starting, or restarting).
+fn each_item(mut f: impl FnMut(&IFolderView, *mut ITEMIDLIST, PathBuf, POINT)) -> bool {
     unsafe {
-        let _ = (|| -> windows::core::Result<()> {
+        (|| -> windows::core::Result<()> {
             let sw: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
             let mut loc = VARIANT::default();
             (*loc.Anonymous.Anonymous).vt = VT_I4;
@@ -142,19 +143,21 @@ fn each_item(mut f: impl FnMut(&IFolderView, *mut ITEMIDLIST, PathBuf, POINT)) {
                 CoTaskMemFree(Some(pidl as _));
             }
             Ok(())
-        })();
+        })()
+        .is_ok()
     }
 }
 
 /// Screen position (physical px, top-left of icon) of every desktop item, by full path.
-pub fn icon_positions() -> HashMap<PathBuf, POINT> {
+/// None = Explorer has no desktop view yet.
+pub fn icon_positions() -> Option<HashMap<PathBuf, POINT>> {
     let mut out = HashMap::new();
-    each_item(|view, pidl, path, o| {
+    let listed = each_item(|view, pidl, path, o| {
         if let Ok(p) = unsafe { view.GetItemPosition(pidl) } {
             out.insert(path, POINT { x: p.x + o.x, y: p.y + o.y });
         }
     });
-    out
+    listed.then_some(out)
 }
 
 /// Move desktop icons to screen points. Returns how many were found and moved.
@@ -201,15 +204,7 @@ fn set_hidden(dir: &Path, on: bool) -> bool {
     true
 }
 
-/// Folder icons off the desktop (they have tiles now). `home` = where they stand now; kept for restore.
-pub fn hide_folders(home: HashMap<PathBuf, POINT>) {
-    for d in home.keys() {
-        set_hidden(d, true);
-    }
-    HOME.with(|h| *h.borrow_mut() = home);
-}
-
-/// One more folder icon off the desktop (tile made while running). `home` = where its icon stood.
+/// Folder icon off the desktop (it has a tile now). `home` = where its icon stood, kept for restore.
 pub fn hide_folder(dir: &Path, home: POINT) {
     set_hidden(dir, true);
     HOME.with(|h| h.borrow_mut().insert(dir.to_path_buf(), home));

@@ -1,8 +1,8 @@
-Кратко: приложение «стеклянные папки» для рабочего стола. Версия 1.2 реализована и прошла автотесты (232/232), UI-сценарии (16/16) и живую перепроверку QA (`QA_PASS`): добавлены виджеты «Заметки» (Markdown, таблицы, чекбоксы, ссылки, TeX-формулы, отключаемая панель форматирования) и «Фото» для мудбордов, автосворачивание шапки закреплённых папок и кнопка «+» в шапке папок и в трее.
-Ждём: ручную проверку на реальном экране и замену основного `release/glass-folders.exe` после закрытия текущей копии.
+Кратко: приложение «стеклянные папки» для рабочего стола. Версия 1.2 влита в main: заметки и фото-виджеты, автосворачивание шапки закреплённых папок, кнопка «+». Исправлено: при автозапуске вместе с Windows старые значки папок оставались видны рядом с плитками.
+Ждём: проверку после перезагрузки ПК и решение о публичном релизе v1.2.0 на GitHub.
 
 # glass-folders — STATUS
-Updated: 2026-11-30 (v1.2 implemented & QA_PASS; awaiting user live screen check)
+Updated: 2026-12-12 (v1.2 merged to main, autostart icon fix; no GitHub release yet)
 Progress: 99%
 
 ## Done
@@ -93,6 +93,9 @@ Progress: 99%
   events go straight to Slint (virtual cursor, real mouse untouched), shots/frames from the DIB to PNG, exit 0/1.
   tests/ui/run.ps1 (demo desktop + own APPDATA in %TEMP%), scenarios open-close, drag-item, hover-hint: all PASS.
   tests/ui/idle.ps1 = guard for rare real-input checks (abort if user idle < 120 s).
+
+- Autostart fix (2026-12-12): app started before Explorer listed the desktop -> no icon spots -> folders never hidden.
+  New src/hide.rs polls until Explorer is ready, then hides. 233 unit + 16 UI scenarios + 3 guard checks PASS. OPEN: real PC reboot.
 
 - v1.2 (2026-11-30): Notes & Photo moodboard widgets, auto-collapsing pinned folder header, `+` creation menu & multi-monitor placement.
   - Unified widget store (`src/widgets.rs`): `%APPDATA%/glass-folders/widgets.json`, real `.md` notes in `widgets/`, copied images in `widgets/media/`, forward-compatible v1.3 `edges` foundation with cascade cleanup; `+` circle button in every folder header + tray menu widget items; `Settings.note_toolbar` (default on) in Settings UI (`settings-h: 930px`).

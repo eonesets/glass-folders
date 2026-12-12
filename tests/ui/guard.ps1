@@ -1,4 +1,4 @@
-# Кратко: проверка «сторожа». Запускает программу на временном столе (окна невидимые), убивает её разными способами
+﻿# Кратко: проверка «сторожа». Запускает программу на временном столе (окна невидимые), убивает её разными способами
 # и проверяет, что папки снова видны (атрибут «скрытый» снят) и settings.homes очищен.
 #
 # Usage: powershell -File tests/ui/guard.ps1
@@ -28,7 +28,8 @@ function Start-App {
     $psi.EnvironmentVariables['APPDATA'] = Join-Path $tmp 'appdata'
     $psi.EnvironmentVariables['GF_OFFSCREEN'] = '1'
     $p = [System.Diagnostics.Process]::Start($psi)
-    for ($i = 0; $i -lt 50 -and -not (Hidden 'Work'); $i++) { Start-Sleep -Milliseconds 100 }
+    # Explorer never lists demo folders: hide.rs stops waiting and hides them after ~5 s
+    for ($i = 0; $i -lt 100 -and -not (Hidden 'Work'); $i++) { Start-Sleep -Milliseconds 100 }
     Start-Sleep -Milliseconds 300 # guard up
     return $p
 }

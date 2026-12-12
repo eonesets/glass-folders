@@ -39,12 +39,12 @@ Rule: when files / key functions / props change, update this map in the same com
   `App` = state of ONE folder window (folder, base/prev rects, ghost, target, lift, unfolded, anim, pinned).
   - panels: make_panel wires a window; panels[0] = the one tiles open; set_pin / pin_open (cfg "pin"); finish_close drops
     non-[0] windows. hint_at / hide_hint. set_opt applies to all panels (isize -> plat::set_zoom, icon_scale).
-  - startup: win::com_init (OLE STA) before platform -> make_tiles (add_tile per folder: wire, place, enable_tile_drop) -> desk::hide_folders. quit/panic -> give_back_icons.
+  - startup: win::com_init (OLE STA) before platform -> make_tiles (add_tile per folder: wire, place, enable_tile_drop) -> hide::start. quit/panic -> give_back_icons.
   - external drop (files from Explorer / desktop): enable_tile_drop / enable_panel_drop (plat::enable_drop callbacks:
     drop-hot / drop-target highlight; panel_drop_dir = group under cursor or root) -> handle_external_drop
     (model::external_drop_ex, deferred shell::move_items fallback for Public Desktop / UAC / locked / cross-volume dirs, refresh_folder of target + source tiles/panels; tiled folder moved away -> sync_desktop).
   - live desktop sync: start_watcher (watch.rs) -> schedule_sync (250 ms debounce) -> sync_with / sync_desktop:
-    model::sync_plan -> remove_tile (closes its panels) / add_tiles (tile + prefetch + desk::hide_folder + settings.homes,
+    model::sync_plan -> remove_tile (closes its panels) / add_tiles (tile + prefetch + hide::hide_new,
     waits while desk::renaming) / refresh_folder (skips busy panels: anim, drag, rename -> retry 300 ms).
   - set_opt (settings page, incl. autostart), push_settings. tray_menu / quit_app (removes tray icon, gives back icons).
   - drag: item_drag / group_drag (preview, uses plat::cursor_logical for groups) -> show_preview; drop_item / drop_group (fs moves, cfg save) -> rescan -> render.
@@ -109,6 +109,9 @@ Rule: when files / key functions / props change, update this map in the same com
 - `src/desk.rs` — Explorer desktop: desktop_host (Progman/WorkerW holding SHELLDLL_DefView), is_desktop_class, icon positions (IShellWindows/IFolderView), hide tiled folders via
   FILE_ATTRIBUTE_HIDDEN, restore + put icons back to exact spots. hide_folder / forget_folder (one folder, while running),
   renaming (Explorer rename box open on the desktop: LVM_GETEDITCONTROL).
+- `src/hide.rs` — hides icons of tiled folders: start (known spots at once, then one 500 ms poll chain while Explorer is still
+  loading at Windows start; gives up 5 s after the desktop view is up / 60 s total -> tile spot), hide_new (tile made while running),
+  hides_icons. Saves settings.homes first, starts guard once. desk::icon_positions() = None while Explorer has no desktop view.
 - `src/watch.rs` — thread: ReadDirectoryChangesW on the desktop dir (subtree, DIR_NAME | FILE_NAME, never ATTRIBUTES:
   our hide attribute would loop) -> changed top-level entries (None = overflow) to main.rs.
 - `src/win.rs` — misc Win32: com_init (OleInitialize, STA), work_area / work_area_for_rect (monitor of a rect), acrylic glass, clear (frameless alpha popup), popup_menu / popup_menu_checked,
@@ -116,7 +119,7 @@ Rule: when files / key functions / props change, update this map in the same com
   ShellExecute open (offscreen: plat::record_launched_path), open_url (markdown::is_safe_url gate), wallpaper blur fallback.
   v1.2 images: load_image_rgba (WIC, own ComScope, downscale only), clipboard_image_rgba ("PNG" -> CF_DIBV5/CF_DIB as .bmp).
   Tray items 10-12 = new note / photo / photo from clipboard.
-- `src/guard.rs` — folders back when the app is killed: after hide_folders, `--guard-start PID` -> `--guard PID` (launcher exits,
+- `src/guard.rs` — folders back when the app is killed: after hide.rs hides the first folder, `--guard-start PID` -> `--guard PID` (launcher exits,
   so the guard is outside the process tree) waits for PID, restores settings.homes unless a newer instance holds the
   mutex Local\GlassFolders.Main. Clean quit clears homes -> guard does nothing. plat WM_CLOSE (non-panel) / WM_ENDSESSION
   -> set_on_quit (give_back_icons). Test: `powershell -File tests/ui/guard.ps1` (hard kill, tree kill, close request).

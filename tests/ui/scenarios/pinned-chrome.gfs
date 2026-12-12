@@ -1,0 +1,93 @@
+# Кратко: закрепить маленькую папку Games -> потеря фокуса сворачивает шапку в тонкую рамку; клик по ярлыку chess
+# сразу запускает его, не раскрывая шапку; клик по рамке раскрывает шапку; при открытом меню «+» потеря фокуса НЕ сворачивает
+# шапку; Esc сворачивает; из настроек Esc -> обратно к группам (шапка открыта) -> ещё Esc сворачивает; уход фокуса из настроек сворачивает.
+# Окно всегда целиком на экране и совпадает по размеру с нарисованным.
+#
+# Command contracts: .pipeline/SPEC.md section 3 (target pinned NAME, deactivate TARGET, chrome TARGET open|closed, lastlaunch).
+# Window-taking commands (target, shown, fits, inwork, shot, key, click) accept target `pinned NAME`.
+# Layout contract (Games panel page 0, width 168 = min-w): "+" center (18, 18), gear x 30..76 (center 53, 18), pin x 76..122 (center 99, 18).
+# Collapsed pinned panel (Games has 1 loose item chess.bat in 1 group with model::HEAD = 30px, Slot = 76x76px):
+#   thin glass frame pad = 10 / top = 10 around the group -> (5, 5) is empty frame (ClickEmpty).
+#   Group plate starts at (10, 10); Slot 0 (chess) starts at (10, 10 + 30) = (10, 40), size 76x76 -> center (48, 78).
+# After expanding, the window grows up by 38 and left by 6 (logical) so the groups stay put; (5, 5) then is header space.
+#settings {"lang":0}
+open Games
+wait 500
+shown panel
+# pin it (header is open: the pin button was just clicked inside it)
+click 99 18
+wait 300
+target pinned Games
+shown pinned Games
+chrome pinned Games open
+# focus leaves -> header collapses into a thin frame
+deactivate pinned Games
+wait 300
+chrome pinned Games closed
+fits pinned Games
+inwork pinned Games
+shot collapsed
+# clicking a shortcut slot on a collapsed pinned folder launches it directly without opening the header
+lastlaunch none
+click 48 78
+wait 200
+lastlaunch chess
+chrome pinned Games closed
+shown pinned Games
+# click on the empty frame -> header opens
+click 5 5
+wait 300
+chrome pinned Games open
+fits pinned Games
+inwork pinned Games
+shot expanded
+# deactivate guard: while the "+" popup menu is open, focus loss must NOT collapse the header
+click 18 18
+wait 150
+deactivate pinned Games
+wait 250
+chrome pinned Games open
+# close the "+" popup with Escape (header stays open), then Escape on folder page collapses
+key Escape
+wait 150
+chrome pinned Games open
+key Escape
+wait 300
+chrome pinned Games closed
+fits pinned Games
+# open again, go to settings via the real gear button
+click 5 5
+wait 300
+chrome pinned Games open
+click 53 18
+wait 450
+chrome pinned Games open
+fits pinned Games
+inwork pinned Games
+shot settings
+# Escape on settings -> back to groups, header still open
+key Escape
+wait 450
+chrome pinned Games open
+fits pinned Games
+# Escape again -> collapsed
+key Escape
+wait 300
+chrome pinned Games closed
+# settings open + focus lost -> page 0 and collapsed
+click 5 5
+wait 300
+click 53 18
+wait 450
+deactivate pinned Games
+wait 450
+chrome pinned Games closed
+fits pinned Games
+inwork pinned Games
+shot collapsed_after_settings
+# the next expand shows the groups page (page reset to 0): same size as the first expand
+click 5 5
+wait 300
+chrome pinned Games open
+fits pinned Games
+shot expanded_again

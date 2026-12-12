@@ -15,6 +15,17 @@ mod shell;
 mod watch;
 mod win;
 #[cfg(test)] mod v11_tests;
+// v1.2 (see .pipeline/SPEC.md)
+mod markdown;
+mod math;
+mod note_render;
+mod widgets;
+mod widgets_ui;
+#[cfg(test)] mod widgets_tests;
+#[cfg(test)] mod chrome_tests;
+#[cfg(test)] mod photo_tests;
+#[cfg(test)] mod markdown_math_tests;
+#[cfg(test)] mod note_render_tests;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -250,9 +261,10 @@ fn main() -> Result<(), slint::PlatformError> {
         g().tiles.borrow().iter().filter_map(|(d, _)| model::load_cfg(d).pin.map(|p| (d.clone(), p))).collect();
     for (dir, [x, y]) in pins {
         let (p, a) = make_panel()?;
-        pin_open(&p, &a, &dir, x, y);
+        widgets_ui::pin_open(&p, &a, &dir, x, y);
         g().panels.borrow_mut().push((p, a));
     }
+    widgets_ui::init();
 
     // Dev helper: glass-folders.exe --open GAMES
     let args: Vec<String> = std::env::args().collect();
@@ -301,11 +313,8 @@ fn make_panel() -> Result<(Panel, Shared), slint::PlatformError> {
         let (a, p) = (app.clone(), panel.as_weak());
         let stay = std::env::var("GF_STAY").is_ok(); // dev: keep panel open on focus loss
         plat::set_on_deactivate(panel.window(), move || {
-            if stay || a.borrow().pinned || g().modal.get() {
-                return;
-            }
             if let Some(p) = p.upgrade() {
-                close(&p, &a);
+                widgets_ui::on_panel_deactivate(&p, &a, stay);
             }
         });
     }
@@ -486,8 +495,8 @@ fn make_panel() -> Result<(Panel, Shared), slint::PlatformError> {
         let (a, p) = (app.clone(), panel.as_weak());
         panel.on_group_drag(move |idx, x, y, resize| {
             if let Some(p) = p.upgrade() {
-                // real cursor, grid coords (pad 16, header 48 as in app.slint)
-                let (x, y) = plat::cursor_logical(p.window()).map_or((x, y), |(cx, cy)| (cx - 16.0, cy - 48.0));
+                let (pad, top) = widgets_ui::panel_offsets(&p);
+                let (x, y) = plat::cursor_logical(p.window()).map_or((x, y), |(cx, cy)| (cx - pad, cy - top));
                 group_drag(&mut a.borrow_mut(), idx as usize, x, y, resize);
                 show_preview(&p, &a.borrow(), true);
             }
@@ -531,12 +540,14 @@ fn make_panel() -> Result<(Panel, Shared), slint::PlatformError> {
         });
     }
     panel.on_quit(quit_app);
+    widgets_ui::wire_panel_v12(&panel, &app);
     enable_panel_drop(&panel, &app);
     Ok((panel, app))
 }
 
 /// Pin / unpin the folder shown in this window. Pinned: window stays on the desktop, tile hides.
 fn set_pin(panel: &Panel, app: &Shared, on: bool) {
+    widgets_ui::apply_panel_chrome(panel, app, model::ChromeEvent::TogglePin(on));
     let dir = {
         let mut st = app.borrow_mut();
         let Some(dir) = st.folder.as_ref().map(|f| f.dir.clone()) else { return };
@@ -561,28 +572,6 @@ fn set_pin(panel: &Panel, app: &Shared, on: bool) {
     }
 }
 
-/// Start: a pinned folder opens where it was left (no animation, no focus).
-fn pin_open(panel: &Panel, app: &Shared, dir: &Path, x: i32, y: i32) {
-    {
-        let mut st = app.borrow_mut();
-        st.folder = Some(model::scan(dir));
-        st.pinned = true;
-    }
-    render(panel, app);
-    let (w, h) = panel_size(panel);
-    panel.window().set_size(PhysicalSize::new(w as u32, h as u32));
-    // screen may have changed: keep it on the work area
-    let wa = win::work_area();
-    let x = x.clamp(wa.left, (wa.right - w).max(wa.left));
-    let y = y.clamp(wa.top, (wa.bottom - h).max(wa.top));
-    panel.window().set_position(PhysicalPosition::new(x, y));
-    panel.set_pinned(true);
-    plat::set_pinned(panel.window(), true);
-    let _ = panel.show();
-    panel.set_grow_anim(true);
-    show_tile(dir, false);
-}
-
 fn show_tile(dir: &Path, on: bool) {
     let tiles = g().tiles.borrow();
     if let Some((_, t)) = tiles.iter().find(|(d, _)| d == dir) {
@@ -597,20 +586,23 @@ fn icon_scale(win: &slint::Window) -> f32 {
 }
 
 /// Panel window size (physical px) = same formula as Panel width/height in app.slint.
-fn panel_size(panel: &Panel) -> (i32, i32) {
+pub(crate) fn panel_size(panel: &Panel) -> (i32, i32) {
     let s = panel.window().scale_factor();
-    let w = ((panel.get_grid_w() + 32.0).max(panel.get_min_w()) * s).round() as i32;
+    let (pad, top) = widgets_ui::panel_offsets(panel);
+    let w = ((panel.get_grid_w() + 2.0 * pad).max(panel.get_min_w()) * s).round() as i32;
     let h_log = if panel.get_page() == 1 {
-        (panel.get_grid_h() + 64.0).max(panel.get_settings_h())
+        (panel.get_grid_h() + top + pad).max(panel.get_settings_h())
     } else {
-        panel.get_grid_h() + 64.0
+        panel.get_grid_h() + top + pad
     };
     let h = (h_log * s).round() as i32;
     (w, h)
 }
 
 fn on_page_changed(panel: &Panel, page: i32) {
+    panel.set_add_open(false);
     if page == 1 {
+        panel.set_chrome_open(true);
         panel.set_autostart(shell::autostart_enabled());
         fit_panel(panel);
     }
@@ -1014,6 +1006,9 @@ fn tray_menu(hwnd: windows::Win32::Foundation::HWND) {
     let auto = shell::autostart_enabled();
     let items = win::tray_menu_items(en, auto);
     match win::popup_menu_checked(hwnd, &items, g().dark.get()) {
+        10 => widgets_ui::create_note_at(None),
+        11 => widgets_ui::create_photo_from_picker(hwnd, None),
+        12 => widgets_ui::create_photo_from_clipboard(None),
         1 => set_opt("autostart", if auto { 0 } else { 1 }),
         2 => sync_desktop(&win::desktop_dir()),
         3 => quit_app(),
@@ -1033,6 +1028,7 @@ fn push_settings(panel: &Panel, set: &model::Settings) {
     panel.set_autostart(shell::autostart_enabled());
     panel.set_isize(set.isize);
     panel.set_en(set.en());
+    panel.set_note_toolbar(set.note_toolbar);
 }
 
 /// One setting changed in the settings page (any folder window): applies to all windows + tiles.
@@ -1061,6 +1057,7 @@ pub(crate) fn set_opt(key: &str, v: i32) {
             "snap" => (s.snap, snap_now) = (on, on),
             "isize" => (s.isize, rezoom) = (v.clamp(0, 2), v.clamp(0, 2) != s.isize),
             "lang" => s.lang = v.clamp(0, 1),
+            "note_toolbar" => s.note_toolbar = on,
             _ => return,
         }
         model::save_settings(&s);
@@ -1073,6 +1070,7 @@ pub(crate) fn set_opt(key: &str, v: i32) {
     for (p, _) in &panels {
         push_settings(p, &s);
     }
+    widgets_ui::on_settings_changed(&s);
     for (_, t) in gl.tiles.borrow().iter() {
         reblur(t, gl.dark.get(), s.glass);
     }
@@ -1496,8 +1494,8 @@ fn panel_drop_dir(panel: &Panel, app: &Shared, x: f32, y: f32) -> Option<(PathBu
         return None;
     }
     let f = st.folder.as_ref()?;
-    // grid coords: pad 16, header 48 (as in app.slint)
-    let (gx, gy) = (x - 16.0, y - 48.0);
+    let (pad, top) = widgets_ui::panel_offsets(panel);
+    let (gx, gy) = (x - pad, y - top);
     match st.base.iter().position(|r| hit(r, gx, gy, 0.0)) {
         Some(i) => {
             let g = f.groups.get(i)?;
@@ -1712,7 +1710,7 @@ fn add_tiles(dirs: &[PathBuf]) {
             // came back with "pinned" in its settings: opens on the desktop like at start
             match make_panel() {
                 Ok((p, a)) => {
-                    pin_open(&p, &a, d, x, y);
+                    widgets_ui::pin_open(&p, &a, d, x, y);
                     g().panels.borrow_mut().push((p, a));
                 }
                 Err(e) => eprintln!("glass-folders: new panel: {e}"),
@@ -2014,9 +2012,10 @@ fn land(panel: &Panel, app: &Shared, path: Option<PathBuf>) {
             hide = -1;
         }
         let [gx, gy, _, _] = r.px();
+        let (pad, top) = widgets_ui::panel_offsets(panel);
         let icon_top = if g().set.borrow().labels { 6.0 } else { 14.0 };
-        let x = 16.0 + gx + (k % r.w) as f32 * PITCH + 38.0;
-        let y = 48.0 + gy + st.head() + (k / r.w) as f32 * PITCH + icon_top + 24.0;
+        let x = pad + gx + (k % r.w) as f32 * PITCH + 38.0;
+        let y = top + gy + st.head() + (k / r.w) as f32 * PITCH + icon_top + 24.0;
         Some((hide, x, y))
     });
     let Some((hide, x, y)) = spot else {
@@ -2144,6 +2143,8 @@ fn open_folder(panel: &Panel, app: &Shared, dir: &Path) {
     panel.set_grow_anim(false); // new folder: window takes its size at once
     panel.set_page(0);
     panel.set_pinned(false);
+    panel.set_chrome_open(true);
+    panel.set_add_open(false);
     panel.set_autostart(shell::autostart_enabled());
     render(panel, app);
     plat::perf(|| format!("open: +render {:.1}ms", t0.elapsed().as_secs_f64() * 1000.0));
@@ -2275,6 +2276,8 @@ fn finish_close(panel: &Panel, app: &Shared) {
     let _ = panel.hide();
     plat::end_zoom_view(panel.window(), None);
     panel.set_page(0);
+    panel.set_chrome_open(true);
+    panel.set_add_open(false);
     panel.set_groups(ModelRc::default());
     panel.set_rename_idx(-1);
     panel.set_drop_target(-2);

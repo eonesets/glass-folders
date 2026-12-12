@@ -1,0 +1,163 @@
+# Кратко: новая заметка через «+» -> клик по пустому месту = редактирование -> набрать чекбокс, ссылку, формулу -> Esc сохраняет
+# и показывает красивый просмотр; клик по чекбоксу переключает [ ] <-> [x] в файле без редактора; клик по ссылке открывает
+# только безопасный URL (в тестах — запись, браузер не запускается); потеря фокуса выходит из редактирования;
+# прокрутка колесом мыши (wheel) на длинной заметке (18 пунктов списка > 220px) докручивает до чекбокса ниже экрана.
+#
+# Command contracts: .pipeline/SPEC.md section 3 (target note N, deactivate, chrome, notecount, notetext, noteedit N on|off,
+# clickhit, wheel TARGET DELTA, lasturl, widgetfile).
+# Window-taking commands (target, shown, fits, inwork, shot, key, type, click) accept target `note N`.
+# Layout contract: "+" center (18, 18), popup row 1 "Заметка" center (86, 50) (see add-menu.gfs).
+# Default new NoteWidget size is 280x220 logical px (min 200x160; 18x18 bottom-right resize grip is active ONLY when
+# chrome_open == true). (100, 100) lies cleanly inside the plain note body (far from header y < 36, far from the corner
+# grip, and below lines 1-2 checkbox/link hits).
+# `clickhit` checks that the element's scrolled y lies inside the visible viewport [0..viewport_h], failing if off-screen,
+# so a checkbox below 18 Markdown list items (> 360px >> 220px height) becomes clickable only after `wheel` scrolls down.
+# Entering edit mode on an empty note puts the TextEdit cursor at 0 with keyboard focus; Return inserts a newline.
+#settings {"lang":0,"note_toolbar":false}
+open Work
+wait 500
+click 18 18
+wait 150
+click 86 50
+wait 400
+notecount 1
+target note 0
+deactivate note 0
+wait 300
+noteedit 0 off
+chrome note 0 closed
+fits note 0
+inwork note 0
+# click on the empty body -> edit mode with the header open
+click 100 100
+wait 300
+noteedit 0 on
+chrome note 0 open
+type - [ ] buy milk
+key Return
+type [site](https://example.com)
+key Return
+type Formula $x^2$ ok
+wait 100
+notetext 0 - [ ] buy milk
+notetext 0 [site](https://example.com)
+notetext 0 $x^2$
+# Escape: save + rendered view
+key Escape
+wait 300
+noteedit 0 off
+chrome note 0 closed
+notetext 0 - [ ] buy milk
+widgetfile exists widgets.json
+shot note_view
+# checkbox click in view mode toggles the markdown, editor stays closed
+lasturl none
+clickhit note 0 checkbox 0
+wait 300
+notetext 0 - [x] buy milk
+noteedit 0 off
+chrome note 0 closed
+shot note_checked
+clickhit note 0 checkbox 0
+wait 300
+notetext 0 - [ ] buy milk
+noteedit 0 off
+# safe link click -> recorded url, no editor
+clickhit note 0 link 0
+wait 300
+lasturl https://example.com
+noteedit 0 off
+chrome note 0 closed
+# plain text / empty place -> edit again; focus loss leaves edit mode and keeps the text
+click 100 100
+wait 300
+noteedit 0 on
+chrome note 0 open
+deactivate note 0
+wait 300
+noteedit 0 off
+chrome note 0 closed
+notetext 0 [site](https://example.com)
+fits note 0
+# fresh long note (note 1) with 18 real Markdown list items (each its own rendered line -> height well above 220px)
+# followed by a checkbox below the fold -> mouse wheel scroll down brings checkbox 0 into view
+target panel
+click 18 18
+wait 150
+click 86 50
+wait 400
+notecount 2
+target note 1
+deactivate note 1
+wait 300
+noteedit 1 off
+chrome note 1 closed
+click 100 100
+wait 300
+noteedit 1 on
+chrome note 1 open
+type - item 1
+key Return
+type - item 2
+key Return
+type - item 3
+key Return
+type - item 4
+key Return
+type - item 5
+key Return
+type - item 6
+key Return
+type - item 7
+key Return
+type - item 8
+key Return
+type - item 9
+key Return
+type - item 10
+key Return
+type - item 11
+key Return
+type - item 12
+key Return
+type - item 13
+key Return
+type - item 14
+key Return
+type - item 15
+key Return
+type - item 16
+key Return
+type - item 17
+key Return
+type - item 18
+key Return
+type - [ ] bottom task
+wait 100
+key Escape
+wait 300
+noteedit 1 off
+chrome note 1 closed
+# scroll down 8 wheel notches (-120 * 8 -> -384 logical px, clamping cleanly to bottom) so bottom task enters viewport
+wheel note 1 -120
+wait 60
+wheel note 1 -120
+wait 60
+wheel note 1 -120
+wait 60
+wheel note 1 -120
+wait 60
+wheel note 1 -120
+wait 60
+wheel note 1 -120
+wait 60
+wheel note 1 -120
+wait 60
+wheel note 1 -120
+wait 150
+clickhit note 1 checkbox 0
+wait 300
+notetext 1 - [x] bottom task
+noteedit 1 off
+chrome note 1 closed
+shot note_scrolled

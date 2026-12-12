@@ -11,23 +11,30 @@ Rule: when files / key functions / props change, update this map in the same com
 - Release: zip of glass-folders.exe + LICENSE.txt -> `gh release create vX.Y.Z`. Bump app/Cargo.toml version.
 
 ## Files (app/)
-- `ui/app.slint` — ALL UI. Only draws; geometry comes from Rust.
+- `ui/app.slint` — folder Panel, Tile, Hint, Ask, Fly; re-exports `PhotoWidget`, `NoteWidget`, `NoteToolbar` from `ui/widgets.slint`. Only draws; geometry comes from Rust.
   - Small controls on top: Dot, CapButton, Switch, Seg, Card, RowText, SwitchRow, Hairline, SectionTitle.
   - `Slot` — one shortcut cell 76px (also "+N" when more>0, "свернуть" when more<0).
   - `Grip` — edge strip of a group plate = move handle.
   - `Panel` — folder window. page 0 = groups, page 1 = settings. Props from Rust: groups, grid-w/h, settings
-    (labels names dots ptitle tnames autostart gravity glass snap), drop-target/index, ghost-*, lift-* (dragged group, free px).
+    (labels names dots ptitle tnames autostart gravity glass snap note-toolbar), drop-target/index, ghost-*, lift-* (dragged group, free px),
+    chrome-open (pinned header auto-collapse: open pad 16/top 48/min-w 168; closed thin frame 10/min-w 0; empty frame click -> wake-chrome;
+    slot click launches directly), add-open ("+" circle button at (6, 6) 24x24 -> AddMenu at (6, 34) 160x96 -> create-widget).
     grow-anim = window size glides (off while opening). land-* = released shortcut glides cursor -> slot (Rust main.rs land()).
-    Callbacks -> Rust: launch, open-group (unfold/fold "+N"), item-drag/drop, group-drag/drop, set-opt(key,int), rename-group, quit.
-    Header: gear, pin (toggle-pin, `pinned`), X. `hover(id, rect)` -> name hint. `isize` = icon size seg. `settings-h: 846px`.
+    Callbacks -> Rust: launch, open-group (unfold/fold "+N"), item-drag/drop, group-drag/drop, set-opt(key,int), rename-group, quit,
+    create-widget(string), wake-chrome, collapse-chrome.
+    Header: "+" circle, gear, pin (toggle-pin, `pinned`), X. `hover(id, rect)` -> name hint. `isize` = icon size seg. `settings-h: 930px` (incl. Notes -> Formatting toolbar switch).
     `en` = UI language (all strings inline `en ? "EN" : "RU"`; Slot gets it too). Settings page "lang" seg. Loose group shown as Misc/Разное via `g.fixed`.
   - `Hint` — name hint window (text, pw = width for Rust). Frameless popup (plat set_kind Hint strips thick frame: framed
     windows stay >= ~39px tall -> empty strip under the label), no backdrop (win::clear).
   - `Ask` — rename box (TextInput, done(ok, text)). `Fly` — icon following a shortcut dragged out of its window (Kind Hint).
   - Slot / Tile icon right click -> item-menu(id / index). Tile `drop-hot` = shortcut from another folder is over it.
-  - Panel min-w 168px on the folder page: window hugs its groups (no 3-col min), header buttons slide left.
   - `Tile` — desktop tile. `named` = name strip (else square 48px cells). icons = most launched first;
     icon click -> launch(i); last cell "+N" (total > cells), empty space -> open.
+- `ui/widgets.slint` — v1.2 desktop widgets + panel "+" widgets menu:
+  - `PhotoWidget` — thin 4px glass frame at rest (`chrome-open == false`); click picture -> 32px header (Menu, Pin, Collapse, Close X) + 18x18 aspect-preserving resize grip; collapsed 160x36 mini-plate.
+  - `NoteWidget` — thin glass frame + scrollable rendered Markdown (`Flickable` + `HitMap` clicks for checkboxes/links) at rest; plain click -> 36px header (Color dot + in-window palette overlay at (10, 34), Done ✓, Pin, Collapse, Close X) + multi-line `TextInput` editor + 18x18 resize grip; collapsed `width x 36` bar with preview title.
+  - `NoteToolbar` — 328x40 floating formatting bar (10 buttons: B, I, S, H, •, checkbox, code, link, table, formula).
+  - `PlusBtn`, `AddMenu` — Panel "+" circle button and 3-row widget creation menu (Note / Photo from file… / Photo from clipboard).
 - `src/main.rs` — app glue. `Global` via `g()` (settings, tiles, tile_items, panels, hint): app-wide.
   `App` = state of ONE folder window (folder, base/prev rects, ghost, target, lift, unfolded, anim, pinned).
   - panels: make_panel wires a window; panels[0] = the one tiles open; set_pin / pin_open (cfg "pin"); finish_close drops
@@ -58,6 +65,8 @@ Rule: when files / key functions / props change, update this map in the same com
   External drop: can_drop_into (not into itself / own subfolder, path components, case-insensitive), copy_into
   (" (2)" numbering, never overwrites), move_into (MOVEFILE_COPY_ALLOWED + cross-drive dir copy-remove fallback),
   external_drop_ex / external_drop + is_shell_fallback_err (uses + group order follow; PermissionDenied/locked/cross-dev queued in `needs_shell`).
+  v1.2 pinned header: ChromeEvent, pinned_chrome_next_state (chrome_open, page), pinned_chrome_geometry (open pad 16/top 48,
+  closed frame 10, groups stay anchored, clamp to work area). Settings.note_toolbar.
   Sync: sync_plan -> FolderDiff {added, removed, kept} (our hidden tile folders stay kept), ignored_change (.glassfolder.json).
 - `src/plat.rs` — Slint platform on raw Win32: window per Slint window, DIB paint, mouse/keys, tile drag/resize
   (free follow, glide to cells on release), tile cell math (tile_cells/tile_size/snap_pos, TILE_NAMED, SNAP),
@@ -76,23 +85,44 @@ Rule: when files / key functions / props change, update this map in the same com
   WM_DROPFILES + ChangeWindowMessageFilterEx fallback when elevated above desktop_host or if RegisterDragDrop fails): enable_drop(window, Fn(DropEv))
   registers (not offscreen); drop_effect (Ctrl = copy); drop_at = same callback for scripts. Move done by us -> returns NONE
   (source deletes nothing). GfWindow Drop: RevokeDragDrop / DragAcceptFiles(false) + DestroyWindow (removed tiles, closed pinned panels).
-- `src/script.rs` — headless scenario runner (env GF_SCRIPT). Command list in its header. Calls main.rs open_folder/close/set_opt,
-  plat::inject/shot/record. Ends app with exit code 0/1, writes OUT/log.txt.
+- `src/plat_widgets.rs` — v1.2 child module of plat (`#[path] mod plat_widgets; pub use plat_widgets::*` in plat.rs,
+  so paths stay `plat::*`; sees plat privates). thread_local test hooks (clipboard image/text, file pick, opened url,
+  launched path), Win32 CF_UNICODETEXT clipboard (GfPlatform + clipboard_text_now/set_clipboard_text_now/restore_clipboard_text; offscreen = virtual slot),
+  with_clipboard / clipboard_bytes, wheel_scroll_delta + WM_MOUSEWHEEL -> PointerScrolled, Kind rules (takes_focus:
+  Panel/Widget; close_quits_app: Tile/Hint; Toolbar shows topmost no-activate), start_resize (widget corner, ResizeLimits in Drag),
+  set_compact_frame (strips/restores thick frame for 36px collapsed widgets & 40px toolbar), trigger_deactivate, inject_wheel.
+- `src/widgets.rs` — v1.2 widget data, no UI: widgets.json store (notes .md in widgets/, photo copies in widgets/media/),
+  create/remove (cascade edges), add_edge (v1.3 links), clamp_widget_rect / photo_fit_rect / aspect_resize,
+  photo_aspect_rect (exact aspect, min side grows the other axis, fit work area), pick_monitor_work_area (pure twin of MonitorFromRect), "+" menu items.
+  widgets_ui: every widget / toolbar / pinned-panel placement uses win::work_area_for_rect of its own rect (multi-monitor), never primary work_area.
+- `src/widgets_ui.rs` — v1.2 widget UI controller + Panel pinned-chrome glue (`WidgetsGlobal` via `wg()`): startup restore (`init`),
+  creation from "+" menu or tray (`handle_create_widget`, `create_note_at`, `create_photo_from_picker`, `create_photo_from_clipboard`),
+  `NoteWidget` (view/edit switch, Markdown render via `note_render`, checkbox toggle + safe link open, color/pin/collapse/delete, move/resize),
+  `NoteToolbar` (non-activating floating bar, clipboard-preserving `probe_copy`/`apply_paste` formatting), `PhotoWidget` (rest frame, header, menu,
+  external image drop replacement, pin/collapse/delete), pinned folder chrome (`pin_open`, `apply_panel_chrome`, `on_panel_deactivate`, `wire_panel_v12`).
+- `src/markdown.rs`, `src/math.rs`, `src/gdi_text.rs`, `src/note_render.rs` — v1.2 Markdown (GFM tables, tasklists, links, TeX math) parser, TeX AST + GDI alpha-mask rasterizer, HiDPI note RGBA renderer + `HitBox` click map.
+  Math glyphs use gdi_text::measure_math_glyph (ink-tight metrics, cached; Cambria Math font box is huge) + Canvas::draw_text_baseline (TextMask.baseline_y).
+  note_render::emit_flow returns (height, first-line ascent): list markers / checkboxes align to the first baseline.
+- `src/script.rs` + `src/script_v12.rs` — headless scenario runner (env GF_SCRIPT). Command list in its header + v1.2 commands in `script_v12.rs`
+  (pinned/note/photo/toolbar targets, deactivate, pickfile, clipimg, cliptext, chrome, collapsed, notecount/photocount, notetext, noteedit,
+  clickhit, widgetjson, rectsaved, lasturl, lastlaunch, wheel, widgetfile, notetoolbar, Ctrl+key, extdrop photo). Ends app with exit code 0/1, writes OUT/log.txt.
 - `src/desk.rs` — Explorer desktop: desktop_host (Progman/WorkerW holding SHELLDLL_DefView), is_desktop_class, icon positions (IShellWindows/IFolderView), hide tiled folders via
   FILE_ATTRIBUTE_HIDDEN, restore + put icons back to exact spots. hide_folder / forget_folder (one folder, while running),
   renaming (Explorer rename box open on the desktop: LVM_GETEDITCONTROL).
 - `src/watch.rs` — thread: ReadDirectoryChangesW on the desktop dir (subtree, DIR_NAME | FILE_NAME, never ATTRIBUTES:
   our hide attribute would loop) -> changed top-level entries (None = overflow) to main.rs.
-- `src/win.rs` — misc Win32: com_init (OleInitialize, STA), acrylic glass, clear (frameless alpha popup), popup_menu / popup_menu_checked,
+- `src/win.rs` — misc Win32: com_init (OleInitialize, STA), work_area / work_area_for_rect (monitor of a rect), acrylic glass, clear (frameless alpha popup), popup_menu / popup_menu_checked,
   Tray (Shell_NotifyIconW, 32x32 tray_icon_rgba, tray_menu_items, TaskbarCreated recovery + plat::schedule_desktop_reconcile, hidden top-level window), dark mode, work area, shell icons,
-  ShellExecute open, wallpaper blur fallback.
+  ShellExecute open (offscreen: plat::record_launched_path), open_url (markdown::is_safe_url gate), wallpaper blur fallback.
+  v1.2 images: load_image_rgba (WIC, own ComScope, downscale only), clipboard_image_rgba ("PNG" -> CF_DIBV5/CF_DIB as .bmp).
+  Tray items 10-12 = new note / photo / photo from clipboard.
 - `src/guard.rs` — folders back when the app is killed: after hide_folders, `--guard-start PID` -> `--guard PID` (launcher exits,
   so the guard is outside the process tree) waits for PID, restores settings.homes unless a newer instance holds the
   mutex Local\GlassFolders.Main. Clean quit clears homes -> guard does nothing. plat WM_CLOSE (non-panel) / WM_ENDSESSION
   -> set_on_quit (give_back_icons). Test: `powershell -File tests/ui/guard.ps1` (hard kill, tree kill, close request).
 - `src/shell.rs` — shortcut actions, shell move, + autostart: recycle (IFileOperation, undo-able), move_items (IFileOperation batch move with UAC elevation prompt), rename (keeps ext), pick_icon (PickIconDlg, .lnk/.url),
   uninstaller (registry Uninstall keys: DisplayIcon == target, else longest InstallLocation; never Windows dir / nameless keys),
-  run_uninstall, confirm; autostart_key (GF_AUTOSTART_KEY or Run), autostart_enabled / autostart_enabled_at, set_autostart / set_autostart_at.
+  run_uninstall, confirm; pick_image_file (IFileOpenDialog; offscreen: plat::take_file_pick); autostart_key (GF_AUTOSTART_KEY or Run), autostart_enabled / autostart_enabled_at, set_autostart / set_autostart_at.
   Dev: `glass-folders.exe --uninstall-info OUT FILE...` writes matches, runs nothing.
 
 ## Build / run / check

@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
-use windows::core::{w, HSTRING, PCWSTR};
+use windows::core::{w, Interface, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{GENERIC_READ, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -230,8 +230,13 @@ pub fn tray_icon_rgba() -> (u32, u32, Vec<u8>) {
 }
 
 /// Localized tray menu items: (id, label, enabled, checked). `id == 0` is a separator.
+/// 10-12 = new widgets (note, photo from file, photo from clipboard).
 pub fn tray_menu_items(en: bool, autostart: bool) -> Vec<(u32, String, bool, bool)> {
     vec![
+        (10, if en { "New note" } else { "Новая заметка" }.into(), true, false),
+        (11, if en { "Add photo…" } else { "Добавить фото…" }.into(), true, false),
+        (12, if en { "Photo from clipboard" } else { "Фото из буфера" }.into(), true, false),
+        (0, String::new(), true, false),
         (1, if en { "Start with Windows" } else { "Запуск с Windows" }.into(), true, autostart),
         (2, if en { "Refresh folders" } else { "Обновить папки" }.into(), true, false),
         (0, String::new(), true, false),
@@ -516,6 +521,18 @@ pub fn work_area() -> RECT {
     r
 }
 
+/// Work area of the monitor holding most of `r` (nearest one if off-screen); primary work area on failure.
+pub fn work_area_for_rect(r: RECT) -> RECT {
+    // Empty rect would make MonitorFromRect ambiguous: give it at least 1x1.
+    let q = RECT { left: r.left, top: r.top, right: r.right.max(r.left + 1), bottom: r.bottom.max(r.top + 1) };
+    let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let ok = unsafe {
+        let mon = MonitorFromRect(&q, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(mon, &mut mi).as_bool()
+    };
+    if ok { mi.rcWork } else { work_area() }
+}
+
 // ---------- icons and launch ----------
 
 /// Shell icon of a file/shortcut as straight-alpha RGBA image.
@@ -572,9 +589,166 @@ unsafe fn bitmap_to_pixels(hb: HBITMAP) -> Option<SharedPixelBuffer<Rgba8Pixel>>
     Some(pb)
 }
 
+/// Launch a shortcut/file with ShellExecuteW.
+/// Offscreen (tests / GF_SCRIPT): only records the path (plat::last_launched_path), never spawns a process.
 pub fn open(path: &Path) {
+    if crate::plat::offscreen() {
+        crate::plat::record_launched_path(path);
+        return;
+    }
     unsafe {
         let p = HSTRING::from(path.as_os_str());
         ShellExecuteW(None, w!("open"), &p, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
+}
+
+/// Opens `url` only if markdown::is_safe_url (http / https / mailto). offscreen(): records it, launches nothing.
+#[allow(dead_code)]
+pub fn open_url(url: &str) -> bool {
+    if !crate::markdown::is_safe_url(url) {
+        return false;
+    }
+    if crate::plat::offscreen() {
+        crate::plat::record_opened_url(url);
+        return true;
+    }
+    unsafe {
+        let u = HSTRING::from(url);
+        ShellExecuteW(None, w!("open"), &u, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
+    true
+}
+
+// ---------- images (photo widget) ----------
+
+/// COM for this thread while WIC runs: load_image_rgba is also called from plain threads (tests, workers).
+/// S_OK / S_FALSE both need a matching CoUninitialize; RPC_E_CHANGED_MODE (already MTA) = COM usable, no uninit.
+struct ComScope(bool);
+
+impl ComScope {
+    fn enter() -> ComScope {
+        ComScope(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok())
+    }
+}
+
+impl Drop for ComScope {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe { windows::Win32::System::Com::CoUninitialize() };
+        }
+    }
+}
+
+fn wic_factory() -> Option<IWICImagingFactory> {
+    unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok() }
+}
+
+/// Frame 0 of a WIC decoder -> straight RGBA, proportional downscale only when max(w, h) > max_dim (0 = never).
+unsafe fn decode_rgba(f: &IWICImagingFactory, dec: &IWICBitmapDecoder, max_dim: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let frame = dec.GetFrame(0).ok()?;
+    let (mut w, mut h) = (0u32, 0u32);
+    frame.GetSize(&mut w, &mut h).ok()?;
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let src: IWICBitmapSource = frame.cast().ok()?;
+    let big = w.max(h);
+    let src = if max_dim > 0 && big > max_dim {
+        let k = max_dim as f64 / big as f64;
+        (w, h) = (((w as f64 * k).round() as u32).max(1), ((h as f64 * k).round() as u32).max(1));
+        // scale premultiplied: straight-alpha scaling bleeds the color of transparent pixels into edges
+        let pre = convert(f, &src, &GUID_WICPixelFormat32bppPRGBA)?;
+        let scaler = f.CreateBitmapScaler().ok()?;
+        scaler.Initialize(&pre, w, h, WICBitmapInterpolationModeFant).ok()?;
+        scaler.cast().ok()?
+    } else {
+        src
+    };
+    let rgba = convert(f, &src, &GUID_WICPixelFormat32bppRGBA)?;
+    let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
+    rgba.CopyPixels(std::ptr::null(), w * 4, &mut buf).ok()?;
+    Some((w, h, buf))
+}
+
+unsafe fn convert(f: &IWICImagingFactory, src: &IWICBitmapSource, fmt: &windows::core::GUID) -> Option<IWICBitmapSource> {
+    let conv = f.CreateFormatConverter().ok()?;
+    conv.Initialize(src, fmt, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
+    conv.cast().ok()
+}
+
+/// WIC decode (png/jpg/jpeg/webp/bmp/gif) -> straight RGBA, downscaled proportionally so max(w, h) <= max_dim
+/// (never upscaled). None = missing / empty / corrupt file or no codec.
+#[allow(dead_code)]
+pub fn load_image_rgba(path: &Path, max_dim: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let _com = ComScope::enter();
+    unsafe {
+        let f = wic_factory()?;
+        let p = HSTRING::from(path.as_os_str());
+        let dec = f.CreateDecoderFromFilename(&p, None, GENERIC_READ, WICDecodeMetadataCacheOnDemand).ok()?;
+        decode_rgba(&f, &dec, max_dim)
+    }
+}
+
+/// Encoded image bytes (PNG / BMP file) -> straight RGBA via WIC.
+fn decode_memory_rgba(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let _com = ComScope::enter();
+    unsafe {
+        let f = wic_factory()?;
+        let stream = f.CreateStream().ok()?;
+        stream.InitializeFromMemory(bytes).ok()?;
+        let dec = f.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+        decode_rgba(&f, &dec, 0)
+    }
+}
+
+/// Packed DIB (CF_DIB / CF_DIBV5 data) -> in-memory .bmp file (WIC BMP decoder handles all header versions).
+fn dib_to_bmp(dib: &[u8]) -> Option<Vec<u8>> {
+    const FILE_HEADER: u32 = 14;
+    const INFO_HEADER: u32 = 40;
+    const BI_BITFIELDS: u32 = 3;
+    let rd16 = |o: usize| dib.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as u32);
+    let rd32 = |o: usize| dib.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let hsize = rd32(0)?;
+    let bits = rd16(14)?;
+    let compression = rd32(16)?;
+    let used = rd32(32)?;
+    // a v1 header with BI_BITFIELDS is followed by 3 DWORD masks
+    let masks = if hsize == INFO_HEADER && compression == BI_BITFIELDS { 12 } else { 0 };
+    let colors = if used > 0 { used } else if bits <= 8 { 1 << bits } else { 0 };
+    let off = FILE_HEADER + hsize + masks + colors * 4;
+    let total = FILE_HEADER as usize + dib.len();
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&off.to_le_bytes());
+    out.extend_from_slice(dib);
+    Some(out)
+}
+
+/// Image from the Windows clipboard as straight RGBA: "PNG" format first (keeps alpha: browsers, Office),
+/// else CF_DIBV5 / CF_DIB. CF_BITMAP is covered too: Windows synthesizes CF_DIB from it.
+/// offscreen(): plat test slot only, the user's clipboard is never touched.
+#[allow(dead_code)]
+pub fn clipboard_image_rgba() -> Option<(u32, u32, Vec<u8>)> {
+    use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
+    use windows::Win32::System::Ole::{CF_DIB, CF_DIBV5};
+    if crate::plat::offscreen() {
+        return crate::plat::take_test_clipboard_image();
+    }
+    let png = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+    // copy out while open, decode after closing: other apps wait while we hold the clipboard
+    let (encoded, bytes) = crate::plat::with_clipboard(|| unsafe {
+        if png != 0 {
+            if let Some(b) = crate::plat::clipboard_bytes(png) {
+                return Some((true, b));
+            }
+        }
+        [CF_DIBV5, CF_DIB].iter().find_map(|f| crate::plat::clipboard_bytes(f.0 as u32)).map(|b| (false, b))
+    })?;
+    if encoded {
+        decode_memory_rgba(&bytes)
+    } else {
+        decode_memory_rgba(&dib_to_bmp(&bytes)?)
     }
 }

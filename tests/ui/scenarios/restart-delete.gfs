@@ -1,0 +1,180 @@
+# Кратко: восстановление после перезапуска (#fixture v12-seed: заметка note-seed, свёрнутая заметка note-collapsed,
+# фото photo-seed и закреплённая папка Games стартуют со свёрнутой шапкой и сохранённым текстом/позицией/цветом/collapsed
+# внутри экрана); реальные клики по кнопкам шапки заметки (цвет + палитра -> проверка widgets.json, Готово ✓,
+# Свернуть/развернуть, Удалить X) и фото (Закрепить -> проверка widgets.json, Свернуть/развернуть, Удалить X);
+# удаление крестиком X чистит виджеты и их файлы (.md / media/*.png) на диске.
+#
+# Command contracts: .pipeline/SPEC.md section 3 (notecount, photocount, notetext, noteedit N on|off, chrome, collapsed,
+# rectsaved, widgetjson, shown, fits, inwork, deactivate, widgetfile).
+# Seeded sizes (#fixture v12-seed scales physical rects by system DPI so logical sizes are exact at any DPI):
+#   NoteWidget `note-seed` (index 0, collapsed: false, color: null) and `note-collapsed` (index 1, collapsed: true, color: "#10893e"):
+#     Logical 280x220 (min 200x160), header height 36px (when chrome_open == true):
+#     Color Dot (14x14 at x=10, y=11): center (17, 18) -> opens color picker PopupWindow `cp` at x=10, y=34 (176x64,
+#       matching app.slint Panel `cp` lines 1160-1202):
+#         "no color" Dot at (8, 8) size 22 -> window x 18..40, y 42..64 (center 29, 53).
+#         swatch i=0 (model::PAL[0] = "#0078d4"): x = 8 + 1*28 = 36, y = 8, size 22 -> window x 46..68, y 42..64 (center 57, 53).
+#         swatch i=1 (model::PAL[1] = "#00b7c3"): x = 8 + 2*28 = 64, y = 8, size 22 -> window x 74..96, y 42..64 (center 85, 53).
+#     Done (✓) 28x28 at x=width-116..width-88, y=4..32 -> center (width-102, 18) = (178, 18).
+#     Pin      28x28 at x=width-88..width-60,  y=4..32 -> center (width-74,  18) = (206, 18).
+#     Collapse 28x28 at x=width-60..width-32,  y=4..32 -> center (width-46,  18) = (234, 18).
+#     Close X  28x28 at x=width-32..width-4,   y=4..32 -> center (width-18,  18) = (262, 18).
+#     Collapsed strip: width x 36 = 280x36 -> center (140, 18).
+#     Plain body click below seeded markdown: (140, 185) (away from 18x18 grip at 262..280, 202..220).
+#   PhotoWidget `photo-seed` (index 0, collapsed: false, pinned: true, aspect: 1.3333):
+#     Logical 200x150 (min 120x90), header height 32px (when chrome_open == true):
+#     Menu     28x28 at x=width-114..width-86, y=2..30 -> center (width-100, 16) = (100, 16).
+#     Pin      28x28 at x=width-86..width-58,  y=2..30 -> center (width-72,  16) = (128, 16).
+#     Collapse 28x28 at x=width-58..width-30,  y=2..30 -> center (width-44,  16) = (156, 16).
+#     Close X  28x28 at x=width-30..width-2,   y=2..30 -> center (width-16,  16) = (184, 16).
+#     Collapsed mini-plate: 160x36 -> center (80, 18).
+#     Picture click (chrome_open == false): (100, 75).
+#fixture v12-seed
+#settings {"lang":0}
+wait 500
+# --- 1. Startup restore verification (Blocks B, C, E, including collapsed: true) ---
+notecount 2
+photocount 1
+notetext 0 # Seeded Note
+notetext 0 - [ ] milk
+notetext 0 | A | B |
+notetext 1 # Collapsed Note
+noteedit 0 off
+noteedit 1 off
+rectsaved note 0
+rectsaved photo 0
+collapsed note 0 off
+collapsed note 1 on
+collapsed photo 0 off
+chrome note 0 closed
+chrome note 1 closed
+chrome photo 0 closed
+chrome pinned Games closed
+shown note 0
+shown note 1
+shown photo 0
+shown pinned Games
+inwork note 0
+inwork note 1
+inwork photo 0
+inwork pinned Games
+fits note 0
+fits note 1
+fits photo 0
+fits pinned Games
+widgetjson note-seed color none
+widgetjson note-seed pinned true
+widgetjson note-seed collapsed false
+widgetjson note-collapsed color #10893e
+widgetjson note-collapsed pinned true
+widgetjson note-collapsed collapsed true
+widgetjson photo-seed pinned true
+widgetjson photo-seed collapsed false
+widgetjson photo-seed aspect 1.33
+widgetfile exists widgets/note-seed.md
+widgetfile exists widgets/note-collapsed.md
+widgetfile exists widgets/media/photo-seed.png
+target note 0
+shot restored_note
+target note 1
+shot restored_note_collapsed
+target photo 0
+shot restored_photo
+# --- 2. NoteWidget `note-seed` interactions: color dot + swatch 0, Done (✓), Collapse/Uncollapse, Close X ---
+target note 0
+click 140 185
+wait 300
+noteedit 0 on
+chrome note 0 open
+# open color palette via Dot (17, 18) and pick swatch #0 (57, 53) = model::PAL[0] "#0078d4"
+click 17 18
+wait 150
+click 57 53
+wait 200
+widgetjson note-seed color #0078d4
+# click Done (✓) at (178, 18) -> exits edit mode and closes header
+click 178 18
+wait 300
+noteedit 0 off
+chrome note 0 closed
+# re-open header, click Collapse at (234, 18) -> collapses into strip
+click 140 185
+wait 300
+chrome note 0 open
+click 234 18
+wait 300
+collapsed note 0 on
+widgetjson note-seed collapsed true
+fits note 0
+shot note_collapsed
+# click collapsed strip (140, 18) -> expands back
+click 140 18
+wait 300
+collapsed note 0 off
+widgetjson note-seed collapsed false
+fits note 0
+# ensure header is open, then click real Close X at (262, 18) -> deletes note-seed and its .md file
+deactivate note 0
+wait 200
+click 140 185
+wait 300
+chrome note 0 open
+click 262 18
+wait 300
+notecount 1
+widgetfile missing widgets/note-seed.md
+# --- 3. Startup-collapsed NoteWidget `note-collapsed` (now note 0): expand -> rectsaved -> delete X ---
+target note 0
+collapsed note 0 on
+click 140 18
+wait 300
+collapsed note 0 off
+widgetjson note-collapsed collapsed false
+rectsaved note 0
+fits note 0
+deactivate note 0
+wait 200
+click 140 185
+wait 300
+chrome note 0 open
+click 262 18
+wait 300
+notecount 0
+widgetfile missing widgets/note-collapsed.md
+# --- 4. PhotoWidget `photo-seed` interactions: Pin toggle, Collapse/Uncollapse, Close X ---
+target photo 0
+click 100 75
+wait 300
+chrome photo 0 open
+# click Pin at (128, 16) -> toggles pinned true -> false -> true in widgets.json
+click 128 16
+wait 200
+widgetjson photo-seed pinned false
+photocount 1
+shown photo 0
+click 128 16
+wait 200
+widgetjson photo-seed pinned true
+# click Collapse at (156, 16) -> collapses into 160x36 mini-plate
+click 156 16
+wait 300
+collapsed photo 0 on
+widgetjson photo-seed collapsed true
+fits photo 0
+shot photo_collapsed
+# click collapsed mini-plate (80, 18) -> expands back
+click 80 18
+wait 300
+collapsed photo 0 off
+widgetjson photo-seed collapsed false
+fits photo 0
+# ensure header is open, then click real Close X at (184, 16) -> deletes photo and its media file
+deactivate photo 0
+wait 200
+click 100 75
+wait 300
+chrome photo 0 open
+click 184 16
+wait 300
+photocount 0
+widgetfile missing widgets/media/photo-seed.png
+widgetfile exists widgets.json

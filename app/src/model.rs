@@ -580,6 +580,13 @@ pub struct Settings {
     pub isize: i32,
     /// UI language: 0 Russian, 1 English. Default: Windows UI language (Russian -> 0, else 1).
     pub lang: i32,
+    /// v1.2: note formatting toolbar pops up while a note is edited. Default on.
+    #[serde(default = "default_true")]
+    pub note_toolbar: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Window zoom per icon size setting.
@@ -593,7 +600,7 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { labels: true, names: true, dots: true, glass: 1, gravity: 1, snap: true, ptitle: true, tnames: true, homes: BTreeMap::new(), isize: 1, lang: sys_lang() }
+        Settings { labels: true, names: true, dots: true, glass: 1, gravity: 1, snap: true, ptitle: true, tnames: true, homes: BTreeMap::new(), isize: 1, lang: sys_lang(), note_toolbar: true }
     }
 }
 
@@ -625,6 +632,81 @@ pub fn save_settings(s: &Settings) {
     if let Ok(j) = serde_json::to_string_pretty(s) {
         let _ = fs::write(p, j);
     }
+}
+
+// ---------- v1.2 Block B: pinned folder chrome (header) auto-collapse ----------
+// Contract: .pipeline/SPEC.md Block B, tests: chrome_tests.rs. UI wiring in main.rs comes later.
+
+/// Panel paddings (logical px). Open = same as app.slint Panel (pad 16, header 48); closed = thin frame.
+const CHROME_PAD: f32 = 16.0;
+const CHROME_TOP: f32 = 48.0;
+const FRAME_PAD: f32 = 10.0;
+const SETTINGS_PAGE: i32 = 1;
+const FOLDER_PAGE: i32 = 0;
+
+/// Input events for the pinned-panel header (chrome) state machine.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChromeEvent {
+    /// click on empty space / thin frame of the panel
+    ClickEmpty,
+    /// click on a shortcut slot (launches)
+    ClickSlot,
+    /// window lost focus (no modal menu / rename / "+" popup open)
+    Deactivate,
+    Escape,
+    /// pin button: new pinned state
+    TogglePin(bool),
+    /// gear: settings page
+    OpenSettings,
+}
+
+/// Next (chrome_open, page) of a folder panel after `ev`. `pinned` = state before the event.
+/// Unpinned folders always keep their header (they close on focus loss instead).
+#[allow(dead_code)]
+pub fn pinned_chrome_next_state(pinned: bool, chrome_open: bool, page: i32, ev: ChromeEvent) -> (bool, i32) {
+    let (open, page) = match ev {
+        ChromeEvent::ClickSlot => (chrome_open, page),
+        ChromeEvent::ClickEmpty => (true, page),
+        ChromeEvent::Deactivate => (false, FOLDER_PAGE),
+        ChromeEvent::Escape if page == SETTINGS_PAGE => (true, FOLDER_PAGE),
+        ChromeEvent::Escape => (false, FOLDER_PAGE),
+        ChromeEvent::OpenSettings => (true, SETTINGS_PAGE),
+        // pin button lives in the open header: keep it open (and the page) until focus leaves
+        ChromeEvent::TogglePin(_) => (true, page),
+    };
+    let still_pinned = match ev {
+        ChromeEvent::TogglePin(on) => on,
+        _ => pinned,
+    };
+    (open || !still_pinned, page)
+}
+
+/// Window rect (physical px) of a pinned panel whose groups' top-left stays at `anchor_groups_origin` (physical px).
+/// grid_w / grid_h / min_w = logical px. Chrome open: pad 16, top 48 (+32 w, +64 h, w >= min_w).
+/// Chrome closed: thin frame pad 10 all sides. Result clamped into `wa`.
+#[allow(dead_code)]
+pub fn pinned_chrome_geometry(
+    anchor_groups_origin: [i32; 2],
+    grid_w: f32,
+    grid_h: f32,
+    min_w: f32,
+    scale: f32,
+    chrome_open: bool,
+    wa: windows::Win32::Foundation::RECT,
+) -> windows::Win32::Foundation::RECT {
+    let px = |v: f32| (v * scale).round() as i32;
+    let (side, top, w, h) = if chrome_open {
+        (CHROME_PAD, CHROME_TOP, (grid_w + 2.0 * CHROME_PAD).max(min_w), grid_h + CHROME_TOP + CHROME_PAD)
+    } else {
+        (FRAME_PAD, FRAME_PAD, grid_w + 2.0 * FRAME_PAD, grid_h + 2.0 * FRAME_PAD)
+    };
+    let (w, h) = (px(w), px(h));
+    // clamp moves the window, never shrinks it (unless it is bigger than the work area)
+    let fit = |start: i32, size: i32, lo: i32, hi: i32| start.min(hi - size).max(lo);
+    let left = fit(anchor_groups_origin[0] - px(side), w, wa.left, wa.right);
+    let top = fit(anchor_groups_origin[1] - px(top), h, wa.top, wa.bottom);
+    windows::Win32::Foundation::RECT { left, top, right: left + w, bottom: top + h }
 }
 
 /// Optional hex -> (color, has_color). No color = transparent.

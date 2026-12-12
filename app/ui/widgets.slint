@@ -1,0 +1,756 @@
+// Кратко: виджеты рабочего стола v1.2 — фото (PhotoWidget), заметка (NoteWidget) и всплывающая панель форматирования (NoteToolbar).
+
+component ColorDot inherits Rectangle {
+    in property <color> c;
+    in property <bool> empty;
+    in property <bool> dark;
+    in property <length> size: 14px;
+    callback clicked;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: empty ? transparent : c;
+    border-width: ta.has-hover ? 2px : (empty ? 1.5px : 1px);
+    border-color: ta.has-hover ? (dark ? #ffffffd0 : #000000a0) : empty ? (dark ? #ffffff80 : #00000060) : #00000030;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component WBtn inherits Rectangle {
+    in property <string> glyph;
+    in property <length> glyph-size: 11px;
+    in property <bool> danger;
+    in property <bool> dark;
+    in property <color> glyph-color: dark ? #ffffff : #1b1b1b;
+    callback clicked;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    background: ta.pressed
+        ? (danger ? #c42b1ce0 : (dark ? #ffffff18 : #00000012))
+        : ta.has-hover
+            ? (danger ? #c42b1c : (dark ? #ffffff20 : #00000010))
+            : transparent;
+    Text {
+        text: glyph;
+        font-family: "Segoe Fluent Icons";
+        font-size: glyph-size;
+        color: (danger && ta.has-hover) ? #ffffff : glyph-color;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PhotoWidget inherits Window {
+    no-frame: true;
+    background: transparent;
+    title: "Glass Folders photo";
+
+    in property <image> pic;
+    in property <bool> dark;
+    in property <int> glass: 1;
+    in property <bool> en;
+    in property <bool> pinned;
+    in-out property <bool> chrome-open: false;
+    in-out property <bool> collapsed: false;
+    in property <bool> drop-hot: false;
+
+    callback activate();
+    callback collapse-chrome();
+    callback open-menu();
+    callback toggle-pin();
+    callback toggle-collapse();
+    callback close-widget();
+    callback move-start();
+    callback resize-start();
+
+    property <float> matte: glass == 0 ? 0.40 : glass == 1 ? 0.16 : 0.0;
+    property <color> fg: dark ? #ffffff : #1b1b1b;
+    property <color> accent: dark ? #60cdff : #005fb8;
+
+    public function focus-keys() {
+        fs.focus();
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape && chrome-open) {
+                root.collapse-chrome();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    Rectangle {
+        border-radius: 8px;
+        background: collapsed
+            ? (dark ? #242424f2 : #f6f6f6f2)
+            : (dark ? #202020 : #f3f3f3).with-alpha(matte);
+        border-width: drop-hot ? 2px : 1px;
+        border-color: drop-hot ? accent : (dark ? #ffffff28 : #ffffff70);
+    }
+
+    // Collapsed mini-plate (160x36 logical px): click expands back, drag moves
+    if collapsed: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        Image {
+            x: 6px;
+            y: 6px;
+            width: 24px;
+            height: 24px;
+            source: pic;
+            image-fit: contain;
+        }
+        Text {
+            x: 36px;
+            y: 0;
+            width: parent.width - 44px;
+            height: parent.height;
+            text: en ? "Photo" : "Фото";
+            font-size: 12px;
+            font-weight: 600;
+            color: fg;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            property <bool> dragging;
+            moved => {
+                if (!dragging && self.pressed
+                    && (abs(self.mouse-x - self.pressed-x) > 5px || abs(self.mouse-y - self.pressed-y) > 5px)) {
+                    dragging = true;
+                    root.move-start();
+                }
+            }
+            clicked => {
+                if (!dragging) {
+                    root.toggle-collapse();
+                }
+            }
+            pointer-event(e) => {
+                if (dragging && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel)) {
+                    dragging = false;
+                }
+            }
+        }
+    }
+
+    // Expanded picture: thin 4px glass frame at rest, 32px header when chrome-open
+    if !collapsed: Rectangle {
+        x: 4px;
+        y: chrome-open ? 32px : 4px;
+        width: max(1px, parent.width - 8px);
+        height: max(1px, parent.height - (chrome-open ? 36px : 8px));
+        border-radius: 5px;
+        clip: true;
+
+        Image {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            source: pic;
+            image-fit: contain;
+        }
+
+        TouchArea {
+            property <bool> dragging;
+            moved => {
+                if (!dragging && self.pressed
+                    && (abs(self.mouse-x - self.pressed-x) > 5px || abs(self.mouse-y - self.pressed-y) > 5px)) {
+                    dragging = true;
+                    root.move-start();
+                }
+            }
+            clicked => {
+                if (!dragging) {
+                    root.activate();
+                }
+            }
+            pointer-event(e) => {
+                if (dragging && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel)) {
+                    dragging = false;
+                }
+            }
+        }
+    }
+
+    // Compact 32px header: Menu, Pin, Collapse, Close X
+    if !collapsed && chrome-open: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 32px;
+
+        TouchArea {
+            x: 0;
+            y: 0;
+            width: max(1px, parent.width - 116px);
+            height: parent.height;
+            mouse-cursor: move;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.move-start();
+                }
+            }
+        }
+
+        WBtn {
+            x: parent.width - 114px;
+            y: 2px;
+            glyph: "\u{E712}"; // more menu
+            dark: root.dark;
+            clicked => { root.open-menu(); }
+        }
+        WBtn {
+            x: parent.width - 86px;
+            y: 2px;
+            glyph: pinned ? "\u{E77A}" : "\u{E718}";
+            glyph-color: pinned ? root.accent : root.fg;
+            dark: root.dark;
+            clicked => { root.toggle-pin(); }
+        }
+        WBtn {
+            x: parent.width - 58px;
+            y: 2px;
+            glyph: "\u{E70E}"; // collapse
+            dark: root.dark;
+            clicked => { root.toggle-collapse(); }
+        }
+        WBtn {
+            x: parent.width - 30px;
+            y: 2px;
+            glyph: "\u{E8BB}"; // close X
+            danger: true;
+            dark: root.dark;
+            clicked => { root.close-widget(); }
+        }
+    }
+
+    // Bottom-right resize grip: active only while chrome-open
+    if !collapsed && chrome-open: TouchArea {
+        x: parent.width - 18px;
+        y: parent.height - 18px;
+        width: 18px;
+        height: 18px;
+        mouse-cursor: nwse-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.resize-start();
+            }
+        }
+        Path {
+            x: 5px;
+            y: 5px;
+            width: 8px;
+            height: 8px;
+            viewbox-width: 8;
+            viewbox-height: 8;
+            commands: "M 8 0 L 8 8 L 0 8";
+            stroke: dark ? #ffffffa0 : #00000080;
+            stroke-width: 1.5px;
+        }
+    }
+}
+
+export component NoteWidget inherits Window {
+    no-frame: true;
+    background: transparent;
+    title: "Glass Folders note";
+
+    in-out property <string> text;
+    in property <image> rendered;
+    in property <length> rendered-w: 264px;
+    in property <length> rendered-h: 32px;
+    in-out property <length> scroll-y: 0px;
+    in property <bool> dark;
+    in property <int> glass: 1;
+    in property <bool> en;
+    in property <color> tint;
+    in property <bool> colored;
+    in property <[color]> pal;
+    in property <bool> pinned;
+    in-out property <bool> chrome-open: false;
+    in-out property <bool> editing: false;
+    in-out property <bool> collapsed: false;
+    in property <string> preview-title;
+    in-out property <bool> cp-open: false;
+
+    out property <length> view-x: 8px;
+    out property <length> view-y: chrome-open ? 36px : 8px;
+    out property <length> view-w: max(1px, root.width - 16px);
+    out property <length> view-h: max(1px, root.height - (chrome-open ? 44px : 16px));
+
+    callback view-click(length, length);
+    callback done-edit();
+    callback text-edited(string);
+    callback pick-color(color);
+    callback clear-color();
+    callback toggle-pin();
+    callback toggle-collapse();
+    callback close-widget();
+    callback move-start();
+    callback resize-start();
+
+    property <float> matte: glass == 0 ? 0.40 : glass == 1 ? 0.16 : 0.0;
+    property <color> fg: dark ? #ffffff : #1b1b1b;
+    property <color> accent: dark ? #60cdff : #005fb8;
+
+    public function focus-editor() {
+        ed.focus();
+    }
+
+    public function focus-keys() {
+        fs.focus();
+    }
+
+    public function probe-copy() {
+        ed.copy();
+    }
+
+    public function apply-paste() {
+        ed.paste();
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                if (cp-open) {
+                    cp-open = false;
+                } else if (editing || chrome-open) {
+                    root.done-edit();
+                }
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    // Base glass plate + optional tint overlay
+    Rectangle {
+        border-radius: 8px;
+        background: collapsed
+            ? (dark ? #242424f2 : #f6f6f6f2)
+            : (dark ? #202020 : #f3f3f3).with-alpha(matte);
+        border-width: 1px;
+        border-color: colored ? tint.with-alpha(0.45) : (dark ? #ffffff24 : #ffffff68);
+    }
+    if colored: Rectangle {
+        border-radius: 8px;
+        background: tint.with-alpha(dark ? 0.16 : 0.12);
+    }
+
+    // Collapsed strip (width x 36px): click expands back, drag moves
+    if collapsed: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        if colored: Rectangle {
+            x: 10px;
+            y: 13px;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background: tint;
+        }
+        Text {
+            x: colored ? 28px : 12px;
+            y: 0;
+            width: parent.width - self.x - 12px;
+            height: parent.height;
+            text: preview-title;
+            font-size: 12px;
+            font-weight: 600;
+            color: fg;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            property <bool> dragging;
+            moved => {
+                if (!dragging && self.pressed
+                    && (abs(self.mouse-x - self.pressed-x) > 5px || abs(self.mouse-y - self.pressed-y) > 5px)) {
+                    dragging = true;
+                    root.move-start();
+                }
+            }
+            clicked => {
+                if (!dragging) {
+                    root.toggle-collapse();
+                }
+            }
+            pointer-event(e) => {
+                if (dragging && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel)) {
+                    dragging = false;
+                }
+            }
+        }
+    }
+
+    // View mode: scrollable rendered Markdown page
+    if !collapsed && !editing: Rectangle {
+        x: view-x;
+        y: view-y;
+        width: view-w;
+        height: view-h;
+        clip: true;
+
+        flick := Flickable {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            content-width: parent.width;
+            content-height: max(parent.height, rendered-h);
+            content-y <=> root.scroll-y;
+
+            Image {
+                x: 0;
+                y: 0;
+                width: rendered-w;
+                height: rendered-h;
+                source: rendered;
+                image-fit: fill;
+            }
+
+            TouchArea {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: max(flick.height, rendered-h);
+                clicked => {
+                    root.view-click(self.mouse-x, self.mouse-y);
+                }
+            }
+        }
+    }
+
+    // Edit mode: always instantiated so focus-editor / probe-copy / apply-paste can reference `ed`
+    Rectangle {
+        visible: !collapsed && editing;
+        x: 10px;
+        y: 38px;
+        width: max(1px, parent.width - 20px);
+        height: max(1px, parent.height - 46px);
+        border-radius: 6px;
+        background: dark ? #00000038 : #ffffff80;
+        border-width: 1px;
+        border-color: dark ? #ffffff18 : #00000014;
+        clip: true;
+
+        ed-flick := Flickable {
+            x: 6px;
+            y: 6px;
+            width: max(1px, parent.width - 12px);
+            height: max(1px, parent.height - 12px);
+            content-width: self.width;
+            content-height: max(self.height, ed.preferred-height + 8px);
+
+            // Placeholder under the (transparent) editor; editor stays on top for input.
+            if root.text == "": Text {
+                x: 0;
+                y: 0;
+                width: ed-flick.width;
+                text: en ? "Write Markdown…" : "Напишите заметку…";
+                font-size: 13px;
+                font-italic: true;
+                color: dark ? #ffffff55 : #00000055;
+                wrap: word-wrap;
+            }
+
+            ed := TextInput {
+                x: 0;
+                y: 0;
+                width: ed-flick.width;
+                height: max(ed-flick.height, self.preferred-height + 8px);
+                enabled: !collapsed && editing;
+                text <=> root.text;
+                single-line: false;
+                wrap: word-wrap;
+                font-size: 13px;
+                color: fg;
+                selection-background-color: dark ? #60cdff70 : #005fb850;
+                edited => { root.text-edited(self.text); }
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        if (root.cp-open) {
+                            root.cp-open = false;
+                        } else {
+                            root.done-edit();
+                        }
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+        }
+    }
+
+    // 36px header when chrome-open
+    if !collapsed && chrome-open: Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: 36px;
+
+        TouchArea {
+            x: 28px;
+            y: 0;
+            width: max(1px, parent.width - 148px);
+            height: parent.height;
+            mouse-cursor: move;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                    root.move-start();
+                }
+            }
+        }
+
+        ColorDot {
+            x: 10px;
+            y: 11px;
+            size: 14px;
+            c: tint;
+            empty: !colored;
+            dark: root.dark;
+            clicked => { root.cp-open = !root.cp-open; }
+        }
+
+        WBtn {
+            x: parent.width - 116px;
+            y: 4px;
+            glyph: "\u{E73E}"; // checkmark Done
+            glyph-color: root.accent;
+            dark: root.dark;
+            clicked => {
+                root.cp-open = false;
+                root.done-edit();
+            }
+        }
+        WBtn {
+            x: parent.width - 88px;
+            y: 4px;
+            glyph: pinned ? "\u{E77A}" : "\u{E718}";
+            glyph-color: pinned ? root.accent : root.fg;
+            dark: root.dark;
+            clicked => { root.toggle-pin(); }
+        }
+        WBtn {
+            x: parent.width - 60px;
+            y: 4px;
+            glyph: "\u{E70E}"; // collapse
+            dark: root.dark;
+            clicked => {
+                root.cp-open = false;
+                root.toggle-collapse();
+            }
+        }
+        WBtn {
+            x: parent.width - 32px;
+            y: 4px;
+            glyph: "\u{E8BB}"; // close X
+            danger: true;
+            dark: root.dark;
+            clicked => {
+                root.cp-open = false;
+                root.close-widget();
+            }
+        }
+    }
+
+    // In-window color palette overlay (exact geometry matching Panel cp: 176x64 at x=10, y=34)
+    if !collapsed && chrome-open && cp-open: Rectangle {
+        x: 10px;
+        y: 34px;
+        width: 176px;
+        height: 64px;
+        border-radius: 8px;
+        background: dark ? #2c2c2c : #fbfbfb;
+        border-width: 1px;
+        border-color: #80808040;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: #00000050;
+        TouchArea {}
+        ColorDot {
+            x: 8px;
+            y: 8px;
+            size: 22px;
+            empty: true;
+            dark: root.dark;
+            Rectangle {
+                x: 10px;
+                y: 3px;
+                width: 2px;
+                height: 16px;
+                background: dark ? #ffffffa0 : #000000a0;
+            }
+            clicked => {
+                root.cp-open = false;
+                root.clear-color();
+            }
+        }
+        for c[i] in pal: ColorDot {
+            x: 8px + mod(i + 1, 6) * 28px;
+            y: 8px + floor((i + 1) / 6) * 28px;
+            size: 22px;
+            c: c;
+            dark: root.dark;
+            clicked => {
+                root.cp-open = false;
+                root.pick-color(c);
+            }
+        }
+    }
+
+    // Bottom-right resize grip: active only while chrome-open
+    if !collapsed && chrome-open: TouchArea {
+        x: parent.width - 18px;
+        y: parent.height - 18px;
+        width: 18px;
+        height: 18px;
+        mouse-cursor: nwse-resize;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                root.resize-start();
+            }
+        }
+        Path {
+            x: 5px;
+            y: 5px;
+            width: 8px;
+            height: 8px;
+            viewbox-width: 8;
+            viewbox-height: 8;
+            commands: "M 8 0 L 8 8 L 0 8";
+            stroke: dark ? #ffffffa0 : #00000080;
+            stroke-width: 1.5px;
+        }
+    }
+}
+
+export component NoteToolbar inherits Window {
+    no-frame: true;
+    background: transparent;
+    title: "Glass Folders toolbar";
+    width: 328px;
+    height: 40px;
+
+    in property <bool> dark;
+    in property <bool> en;
+    callback format(int);
+
+    property <color> fg: dark ? #ffffff : #1b1b1b;
+
+    Rectangle {
+        border-radius: 8px;
+        background: (dark ? #2c2c2c : #fbfbfb).with-alpha(0.96);
+        border-width: 1px;
+        border-color: dark ? #ffffff28 : #0000001c;
+    }
+
+    for item[i] in ["B", "I", "S", "H", "•", "\u{E73A}", "</>", "\u{E71B}", "⊞", "∑"]: Rectangle {
+        x: 4px + i * 32px;
+        y: 4px;
+        width: 32px;
+        height: 32px;
+        border-radius: 6px;
+        background: bt.pressed
+            ? (dark ? #ffffff26 : #00000018)
+            : bt.has-hover
+                ? (dark ? #ffffff16 : #0000000c)
+                : transparent;
+        Text {
+            text: item;
+            font-family: (i == 5 || i == 7) ? "Segoe Fluent Icons" : "";
+            font-size: i == 6 ? 11px : 13px;
+            font-weight: i == 0 ? 700 : 500;
+            font-italic: i == 1;
+            color: fg;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        bt := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.format(i); }
+        }
+    }
+}
+
+export component PlusBtn inherits Rectangle {
+    in property <bool> dark;
+    in property <bool> open;
+    callback clicked;
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: ta.pressed || open ? (dark ? #ffffff28 : #0000001c)
+        : ta.has-hover ? (dark ? #ffffff18 : #00000010)
+        : (dark ? #ffffff10 : #0000000a);
+    border-width: 1px;
+    border-color: dark ? #ffffff26 : #00000018;
+    Text {
+        text: "+";
+        font-size: 16px;
+        font-weight: 500;
+        color: dark ? #ffffff : #1b1b1b;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component AddMenu inherits Rectangle {
+    in property <bool> dark;
+    in property <bool> en;
+    callback pick(string);
+    width: 160px;
+    height: 96px;
+    border-radius: 8px;
+    background: dark ? #2c2c2c : #fbfbfb;
+    border-width: 1px;
+    border-color: #80808040;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: #00000050;
+    property <color> fg: dark ? #ffffff : #1b1b1b;
+    TouchArea {}
+    for row[i] in [
+        { id: "note", label: en ? "Note" : "Заметка" },
+        { id: "photo_file", label: en ? "Photo from file…" : "Фото из файла…" },
+        { id: "photo_clip", label: en ? "Photo from clipboard" : "Фото из буфера" },
+    ]: Rectangle {
+        x: 0;
+        y: i * 32px;
+        width: parent.width;
+        height: 32px;
+        border-radius: 6px;
+        background: rta.pressed ? (dark ? #ffffff20 : #00000018) : rta.has-hover ? (dark ? #ffffff12 : #0000000c) : transparent;
+        Text {
+            x: 12px;
+            width: parent.width - 24px;
+            height: parent.height;
+            text: row.label;
+            font-size: 13px;
+            color: fg;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        rta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.pick(row.id); }
+        }
+    }
+}

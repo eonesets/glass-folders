@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use slint::platform::software_renderer::{PremultipliedRgbaColor, RepaintBufferType, SoftwareRenderer, TargetPixel};
 use slint::platform::{
-    EventLoopProxy, Key, Platform, PointerEventButton, Renderer, WindowAdapter, WindowEvent, WindowProperties,
+    Clipboard, EventLoopProxy, Key, Platform, PointerEventButton, Renderer, WindowAdapter, WindowEvent, WindowProperties,
 };
 use slint::{EventLoopError, LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, PlatformError};
 use windows::core::{w, PCWSTR};
@@ -87,7 +87,18 @@ pub enum Kind {
     Tile,
     /// name hint near the cursor: topmost, no focus, clicks go through
     Hint,
+    /// v1.2: desktop widget (PhotoWidget / NoteWidget): takes focus on click, pinned = Win+D protected (layer 2)
+    #[allow(dead_code)]
+    Widget,
+    /// v1.2: NoteToolbar popup: never steals focus, not Z-managed
+    #[allow(dead_code)]
+    Toolbar,
 }
+
+// v1.2 widget helpers (test hooks, clipboard text, wheel, widget resize): own file, plat.rs is oversized.
+#[path = "plat_widgets.rs"]
+mod plat_widgets;
+pub use plat_widgets::*;
 
 /// Z-order policy for desktop-bound windows (tiles and pinned panels).
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -100,7 +111,7 @@ pub enum ZPlace {
 
 /// Z-order target for a window. Tiles and pinned panels are desktop-bound; unpinned panels and hints are unmanaged.
 pub fn z_place(kind: Kind, pinned: bool, show_desktop: bool) -> Option<ZPlace> {
-    if kind == Kind::Tile || (kind == Kind::Panel && pinned) {
+    if kind == Kind::Tile || (matches!(kind, Kind::Panel | Kind::Widget) && pinned) {
         Some(if show_desktop { ZPlace::AboveHost } else { ZPlace::Bottom })
     } else {
         None
@@ -111,7 +122,7 @@ pub fn z_place(kind: Kind, pinned: bool, show_desktop: bool) -> Option<ZPlace> {
 pub fn z_layer(kind: Kind, pinned: bool) -> Option<u8> {
     match (kind, pinned) {
         (Kind::Tile, _) => Some(1),
-        (Kind::Panel, true) => Some(2),
+        (Kind::Panel | Kind::Widget, true) => Some(2),
         _ => None,
     }
 }
@@ -245,6 +256,8 @@ struct Drag {
     cursor: POINT,
     rect: RECT,
     moved: bool,
+    /// widget corner resize (start_resize); None = tile rules
+    limits: Option<ResizeLimits>,
 }
 
 /// Bottom-right square of a tile that resizes instead of moving (logical px).
@@ -568,7 +581,7 @@ pub fn set_kind(window: &slint::Window, kind: Kind) {
         attach_desktop_owner(hwnd, kind == Kind::Tile || g.pinned.get());
         unsafe {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let n = if kind != Kind::Panel || offscreen() { ex | WS_EX_NOACTIVATE.0 as isize } else { ex & !(WS_EX_NOACTIVATE.0 as isize) };
+            let n = if !plat_widgets::takes_focus(kind) || offscreen() { ex | WS_EX_NOACTIVATE.0 as isize } else { ex & !(WS_EX_NOACTIVATE.0 as isize) };
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, n);
             if kind == Kind::Hint {
                 // Hint: plain popup. A thick frame makes Windows keep the window >= ~39px tall whatever
@@ -625,7 +638,7 @@ pub fn set_on_moved(window: &slint::Window, f: impl Fn(RECT) + 'static) {
 /// Panel: header was pressed -> following mouse moves drag the window (same code as tile move).
 pub fn start_move(window: &slint::Window) {
     let Some(g) = find(window) else { return };
-    let mut d = Drag { resize: false, cursor: cursor_pos(), rect: RECT::default(), moved: false };
+    let mut d = Drag { resize: false, cursor: cursor_pos(), rect: RECT::default(), moved: false, limits: None };
     unsafe {
         let _ = GetWindowRect(g.hwnd.get(), &mut d.rect);
     }
@@ -1356,7 +1369,7 @@ impl GfWindow {
     fn mouse_down(&self, p: LogicalPosition, button: PointerEventButton) {
         if button == PointerEventButton::Left && self.kind.get() == Kind::Tile {
             self.glide.borrow_mut().take();
-            let mut d = Drag { resize: self.in_grip(p), cursor: cursor_pos(), rect: RECT::default(), moved: false };
+            let mut d = Drag { resize: self.in_grip(p), cursor: cursor_pos(), rect: RECT::default(), moved: false, limits: None };
             unsafe {
                 let _ = GetWindowRect(self.hwnd.get(), &mut d.rect);
             }
@@ -1426,7 +1439,10 @@ impl GfWindow {
         }
         d.moved = true;
         self.drag.set(Some(d));
-        if d.resize {
+        if let (true, Some(l)) = (d.resize, d.limits) {
+            let (w, h) = plat_widgets::widget_resize(d.rect, dx, dy, l);
+            self.resize_physical(w as u32, h as u32);
+        } else if d.resize {
             // follows the cursor smoothly; whole cells on release (glide). Not below 2x2 cells.
             let (mw, mh) = snap_size(0, 0, self.scale.get());
             let w = (d.rect.right - d.rect.left + dx).max(mw);
@@ -1575,7 +1591,7 @@ impl WindowAdapter for GfWindow {
         let hwnd = self.hwnd.get();
         unsafe {
             if visible {
-                if self.kind.get() == Kind::Hint {
+                if plat_widgets::shows_topmost_noactivate(self.kind.get()) {
                     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                     let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                     SendMessageW(hwnd, WM_NCACTIVATE, Some(WPARAM(1)), Some(LPARAM(0)));
@@ -1746,6 +1762,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             g.mouse_move(g.logical(lp));
             return LRESULT(0);
         }
+        WM_MOUSEWHEEL => {
+            plat_widgets::dispatch_wheel(&g, wp, lp);
+            return LRESULT(0);
+        }
         WM_MOUSELEAVE => {
             g.tracking.set(false);
             g.window.dispatch_event(WindowEvent::PointerExited);
@@ -1807,7 +1827,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 return LRESULT(1);
             }
         }
-        WM_MOUSEACTIVATE if g.kind.get() != Kind::Panel => return LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEACTIVATE if !plat_widgets::takes_focus(g.kind.get()) => return LRESULT(MA_NOACTIVATE as isize),
         // Tile / hint / pinned panel: report NC "always active" -> DWM keeps the system backdrop live (else solid gray).
         // lParam -1: DefWindowProc skips NC repaint. Focus/foreground untouched.
         // always NC-active: live acrylic. Panel too: it closes on focus loss, and its fold-back ran on the
@@ -1891,10 +1911,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_NCHITTEST if g.kind.get() == Kind::Hint => return LRESULT(-1), // HTTRANSPARENT: mouse goes to the window below
         WM_NCHITTEST => return LRESULT(1), // HTCLIENT: no resize borders
-        // Alt+F4 on a folder window: ignored (Esc / X close it). Close request to any other window of ours =
-        // taskkill without /F, Task Manager "End task": quit cleanly (folders back).
+        // Alt+F4 on a folder window / widget / toolbar: ignored (their own buttons close them). Close request to a
+        // tile or hint = taskkill without /F, Task Manager "End task": quit cleanly (folders back).
         WM_CLOSE => {
-            if g.kind.get() != Kind::Panel {
+            if plat_widgets::close_quits_app(g.kind.get()) {
                 quit_now();
             }
             return LRESULT(0);
@@ -1987,6 +2007,16 @@ impl Platform for GfPlatform {
 
     fn duration_since_start(&self) -> Duration {
         self.start.elapsed()
+    }
+
+    fn set_clipboard_text(&self, text: &str, clipboard: Clipboard) {
+        if clipboard == Clipboard::DefaultClipboard {
+            plat_widgets::platform_set_clipboard_text(text);
+        }
+    }
+
+    fn clipboard_text(&self, clipboard: Clipboard) -> Option<String> {
+        (clipboard == Clipboard::DefaultClipboard).then(plat_widgets::platform_clipboard_text).flatten()
     }
 
     fn new_event_loop_proxy(&self) -> Option<Box<dyn EventLoopProxy>> {

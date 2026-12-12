@@ -1,9 +1,9 @@
-Кратко: приложение «стеклянные папки» для рабочего стола. Вышла версия 1.1.1 (релиз v1.1.1 на GitHub, исправления багов): перетаскивание файлов из Проводника/со стола в плитки и группы, автоподхват новых/удалённых папок, иконка в трее + автозапуск с Windows, защита плиток при Win+D, кэш снимка для мгновенного открытия больших папок, обновлённые цветные GIF в README.
-Ждём: отзывы пользователя после 1.1.
+Кратко: приложение «стеклянные папки» для рабочего стола. Версия 1.2 реализована и прошла автотесты (232/232), UI-сценарии (16/16) и живую перепроверку QA (`QA_PASS`): добавлены виджеты «Заметки» (Markdown, таблицы, чекбоксы, ссылки, TeX-формулы, отключаемая панель форматирования) и «Фото» для мудбордов, автосворачивание шапки закреплённых папок и кнопка «+» в шапке папок и в трее.
+Ждём: ручную проверку на реальном экране и замену основного `release/glass-folders.exe` после закрытия текущей копии.
 
 # glass-folders — STATUS
-Updated: 2026-11-30 (v1.1.1 released: github.com/eonesets/glass-folders/releases/tag/v1.1.1)
-Progress: 96%
+Updated: 2026-11-30 (v1.2 implemented & QA_PASS; awaiting user live screen check)
+Progress: 99%
 
 ## Done
 - Desktop shortcuts audited and cleaned (see docs/SPEC.md).
@@ -93,6 +93,13 @@ Progress: 96%
   events go straight to Slint (virtual cursor, real mouse untouched), shots/frames from the DIB to PNG, exit 0/1.
   tests/ui/run.ps1 (demo desktop + own APPDATA in %TEMP%), scenarios open-close, drag-item, hover-hint: all PASS.
   tests/ui/idle.ps1 = guard for rare real-input checks (abort if user idle < 120 s).
+
+- v1.2 (2026-11-30): Notes & Photo moodboard widgets, auto-collapsing pinned folder header, `+` creation menu & multi-monitor placement.
+  - Unified widget store (`src/widgets.rs`): `%APPDATA%/glass-folders/widgets.json`, real `.md` notes in `widgets/`, copied images in `widgets/media/`, forward-compatible v1.3 `edges` foundation with cascade cleanup; `+` circle button in every folder header + tray menu widget items; `Settings.note_toolbar` (default on) in Settings UI (`settings-h: 930px`).
+  - Auto-collapsing header on pinned folders (`src/model.rs`, `ui/app.slint`, `src/widgets_ui.rs`): thin 10px glass frame at rest, direct shortcut launch without opening chrome, click on empty space/frame reveals header with anchored groups, `Escape`/focus loss collapses chrome.
+  - `PhotoWidget` (`ui/widgets.slint`, `src/win.rs` WIC + clipboard image loader, `src/shell.rs` `IFileOpenDialog` picker): rest state shows picture only in thin 4px glass frame; click reveals 32px header + aspect-preserving resize grip; `photo_aspect_rect` keeps wide/tall proportions cleanly without gray bars; external image drag-and-drop replacement; 160x36 collapsed mini-plate; Win+D protection.
+  - `NoteWidget` & `NoteToolbar` (`src/markdown.rs`, `src/math.rs`, `src/gdi_text.rs`, `src/note_render.rs`): `pulldown-cmark` 0.13 GFM tables, clickable checkboxes & safe links (`http://`/`https://`/`mailto:` only), TeX math (`measure_math_glyph` ink-tight metrics + baseline rendering), scrollable `Flickable` (`WM_MOUSEWHEEL`), click-to-edit + non-activating floating `NoteToolbar` preserving user clipboard, multi-monitor `win::work_area_for_rect`, color palette tags, collapsed strip with `note_preview_title`.
+  - Tests & QA: 232/232 Rust unit tests + 16/16 headless UI scenarios PASS, 0 compiler warnings, QA Run 2 `QA_PASS` (test binary at `app/target/test-release/release/glass-folders.exe`).
 
 - v1.1.1 (2026-11-30): bug-fix release. External drop fixed (Public Desktop, regular files, UIPI); wake / display change / Win+D Z-order stability. 76 unit + 10 UI scenarios PASS.
 

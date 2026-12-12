@@ -6,7 +6,9 @@
 # Safe while the user works: windows invisible + click-through, no focus steal, real cursor never touched,
 # demo desktop in %TEMP% (real Desktop and real settings untouched), autostart in a test registry key.
 # Scenario lines '#fixture big' (+ folder Big, 60 items), '#fixture extdrop' (+ loose desktop files),
-# '#fixture bottom-tile' (places Games 2x2 tile near bottom of physical work area) extend the fixture.
+# '#fixture bottom-tile' (places Games 2x2 tile near bottom of physical work area),
+# '#fixture v12-img' (+ valid opaque Work\pic.png 160x120 & Work\pic2.png 120x160), '#fixture v12-seed' (seeds
+# widgets.json with note-seed, note-collapsed, photo-seed + .md/200x150 PNG in test APPDATA and pins Games).
 
 param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Names)
 
@@ -70,6 +72,23 @@ function New-Fixture($dir) {
     'rem test' | Set-Content (Join-Path $m 'chess.bat')
 }
 
+# Writes a guaranteed-valid opaque 32-bit ARGB PNG of size $w x $h using .NET System.Drawing.Bitmap.
+function Write-SolidPng($path, [int]$w, [int]$h, [int]$r, [int]$g, [int]$b) {
+    Add-Type -AssemblyName System.Drawing
+    $bmp = New-Object System.Drawing.Bitmap($w, $h, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    try {
+        $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+        try {
+            $gfx.Clear([System.Drawing.Color]::FromArgb(255, $r, $g, $b))
+        } finally {
+            $gfx.Dispose()
+        }
+        $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally {
+        $bmp.Dispose()
+    }
+}
+
 # Optional fixture parts, by '#fixture NAME' lines in the scenario.
 function Add-Fixture($dir, $names) {
     if ($names -contains 'big') {
@@ -98,6 +117,85 @@ function Add-Fixture($dir, $names) {
         $cfgPath = Join-Path (Join-Path $dir 'Games') '.glassfolder.json'
         "{`"tile`":[$tx,$ty,$tw,$th]}" | Set-Content -Path $cfgPath -Encoding ASCII
     }
+    if ($names -contains 'v12-img') {
+        # Valid opaque 160x120 PNG (4:3, Work\pic.png) and 120x160 PNG (3:4, Work\pic2.png) for photo picker and extdrop tests.
+        Write-SolidPng (Join-Path $dir 'Work\pic.png') 160 120 40 120 220
+        Write-SolidPng (Join-Path $dir 'Work\pic2.png') 120 160 220 90 40
+    }
+}
+
+# Pre-seeded isolated APPDATA + pinned Games state for '#fixture v12-seed' (restart restore & X-delete tests).
+function Add-SeedFixture($desk, $cfg) {
+    $wa = [GfWinArea]::Get()
+    $scale = [double]$wa[4] / 96.0
+    $wDir = Join-Path $cfg 'widgets'
+    $mDir = Join-Path $wDir 'media'
+    New-Item -ItemType Directory -Force $mDir | Out-Null
+
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    $md = "# Seeded Note`n`n- [ ] milk`n`n| A | B |`n|---|---|`n| 1 | 2 |`n"
+    [System.IO.File]::WriteAllText((Join-Path $wDir 'note-seed.md'), $md, $utf8NoBom)
+    $mdCollapsed = "# Collapsed Note`n`nRestored collapsed on startup.`n"
+    [System.IO.File]::WriteAllText((Join-Path $wDir 'note-collapsed.md'), $mdCollapsed, $utf8NoBom)
+
+    # Valid opaque 200x150 PNG (aspect 4:3 = 1.3333334 matching seeded 200x150 photo rect)
+    Write-SolidPng (Join-Path $mDir 'photo-seed.png') 200 150 40 160 100
+
+    # Physical rects scaled by system DPI so logical sizes are exact 280x220 (notes) and 200x150 (photo) at any DPI.
+    $nx = $wa[0] + [int][Math]::Round(100 * $scale)
+    $ny = $wa[1] + [int][Math]::Round(100 * $scale)
+    $nw = [int][Math]::Round(280 * $scale)
+    $nh = [int][Math]::Round(220 * $scale)
+    $cx = $wa[0] + [int][Math]::Round(100 * $scale)
+    $cy = $wa[1] + [int][Math]::Round(350 * $scale)
+    $cw = [int][Math]::Round(280 * $scale)
+    $ch = [int][Math]::Round(220 * $scale)
+    $px = $wa[0] + [int][Math]::Round(420 * $scale)
+    $py = $wa[1] + [int][Math]::Round(100 * $scale)
+    $pw = [int][Math]::Round(200 * $scale)
+    $ph = [int][Math]::Round(150 * $scale)
+
+    $widgetsJson = @"
+{
+  "version": 1,
+  "widgets": [
+    {
+      "id": "note-seed",
+      "kind": { "type": "note", "md_file": "note-seed.md", "color": null },
+      "rect": [$nx, $ny, $nw, $nh],
+      "pinned": true,
+      "collapsed": false,
+      "z": 1,
+      "created_at": 1700000000
+    },
+    {
+      "id": "note-collapsed",
+      "kind": { "type": "note", "md_file": "note-collapsed.md", "color": "#10893e" },
+      "rect": [$cx, $cy, $cw, $ch],
+      "pinned": true,
+      "collapsed": true,
+      "z": 2,
+      "created_at": 1700000001
+    },
+    {
+      "id": "photo-seed",
+      "kind": { "type": "photo", "image_file": "photo-seed.png", "aspect": 1.3333334 },
+      "rect": [$px, $py, $pw, $ph],
+      "pinned": true,
+      "collapsed": false,
+      "z": 3,
+      "created_at": 1700000002
+    }
+  ],
+  "edges": []
+}
+"@
+    [System.IO.File]::WriteAllText((Join-Path $cfg 'widgets.json'), $widgetsJson, $utf8NoBom)
+
+    $gx = $wa[0] + [int][Math]::Round(200 * $scale)
+    $gy = $wa[1] + [int][Math]::Round(200 * $scale)
+    $gamesCfg = Join-Path (Join-Path $desk 'Games') '.glassfolder.json'
+    "{`"pin`":[$gx,$gy]}" | Set-Content -Path $gamesCfg -Encoding ASCII
 }
 
 # Autostart test key (HKCU\<key>): never the real Run key.
@@ -123,6 +221,7 @@ foreach ($s in $scen) {
     $cfg = Join-Path $tmp 'appdata\glass-folders'
     if (Test-Path $cfg) { Remove-Item $cfg -Recurse -Force }
     New-Item -ItemType Directory -Force $cfg | Out-Null
+    if ($fix -contains 'v12-seed') { Add-SeedFixture (Join-Path $tmp 'desk') $cfg }
     # fixed settings: Russian UI, rest default (same pictures on any PC). Scenario line '#settings {json}' overrides.
     $set = (Get-Content $s.FullName -Encoding UTF8 | Where-Object { $_ -like '#settings *' } | Select-Object -First 1)
     $set = if ($set) { $set.Substring(10) } else { '{"lang":0}' }

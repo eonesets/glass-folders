@@ -1,0 +1,160 @@
+# Кратко: в настройках новый переключатель «Заметки -> Панель форматирования» (реальный клик) пишет note_toolbar в settings.json;
+# при редактировании заметки панель B/I/S… появляется внутри work_area, кнопка B работает и на пустом выделении, и на реальном
+# выделении без потери редактирования и с восстановлением исходного буфера обмена пользователя; выключение настройки
+# сразу прячет панель и она больше не появляется; включение — снова появляется; Esc прячет панель.
+#
+# Command contracts: .pipeline/SPEC.md section 3 (notetoolbar on|off, target toolbar / note N, deactivate, noteedit N on|off,
+# notetext, cliptext set/is, key Ctrl+a, inwork toolbar, fits toolbar);
+# `opt KEY V` = existing set_opt command (same handler as the settings switch).
+# Window-taking commands (target, shown, gone, fits, inwork, shot, click) accept target `toolbar` (gone = absent or hidden).
+# Settings layout contract (app.slint Panel page 1, width 372, pad 16, top 48): first 4 "Папка" rows unchanged
+# ((322, 226) autostart switch stays exact); after the "Язык" card (y top+680, h 52):
+#   SectionTitle "Заметки"/"Notes" at y = top + 748; Card at y = top + 772 (h 44) with one SwitchRow
+#   "Панель форматирования"/"Formatting toolbar" -> its 40x20 Switch at x 302..342, y 832..852 (center 322, 842);
+#   quit button moves to y = top + 832; settings-h = 930px (48 + 832 + 34 + 16).
+# NoteToolbar layout contract: 328x40 logical px, 10 buttons 32x32 in a row at x = 4 + 32*k, y = 4
+#   (k: B I S H • ☑ </> 🔗 ⊞ ∑) -> B center (20, 20).
+# Note layout: "+" (18, 18) -> row 1 (86, 50) (see add-menu.gfs); default new NoteWidget size is 280x220 logical px
+#   (min 200x160; 18x18 bottom-right resize grip active ONLY when chrome_open == true); (100, 100) = empty note body.
+#settings {"lang":0}
+open Work
+wait 500
+page 1
+wait 450
+fits panel
+inwork panel
+notetoolbar on
+autostart off
+shot settings_notes
+# real click on the new switch -> off
+click 322 842
+wait 250
+notetoolbar off
+autostart off
+click 322 842
+wait 250
+notetoolbar on
+page 0
+wait 300
+# new note, enter edit mode -> toolbar pops up inside work_area
+click 18 18
+wait 150
+click 86 50
+wait 400
+notecount 1
+target note 0
+deactivate note 0
+wait 300
+noteedit 0 off
+gone toolbar
+click 100 100
+wait 300
+noteedit 0 on
+shown toolbar
+inwork toolbar
+fits toolbar
+target toolbar
+shot toolbar
+# B on an empty selection inserts **|** at the cursor, preserves user's clipboard, and keeps focus in the note
+cliptext set USER_CLIPBOARD_123
+click 20 20
+wait 150
+cliptext is USER_CLIPBOARD_123
+target note 0
+noteedit 0 on
+type x
+wait 100
+notetext 0 **x**
+# B on a real selection wraps `hello` -> `**hello**` and still preserves user's clipboard
+key Ctrl+a
+wait 50
+key Backspace
+wait 50
+type hello
+wait 100
+key Ctrl+a
+wait 50
+cliptext set USER_CLIPBOARD_123
+target toolbar
+click 20 20
+wait 150
+cliptext is USER_CLIPBOARD_123
+target note 0
+noteedit 0 on
+notetext 0 **hello**
+# setting OFF while editing -> toolbar hides at once, editing continues
+opt note_toolbar 0
+wait 200
+notetoolbar off
+gone toolbar
+noteedit 0 on
+deactivate note 0
+wait 300
+noteedit 0 off
+notetext 0 **hello**
+# OFF: entering edit mode shows no toolbar
+click 100 100
+wait 300
+noteedit 0 on
+gone toolbar
+deactivate note 0
+wait 300
+# ON again -> toolbar shows on the next edit; Escape ends editing and hides it
+opt note_toolbar 1
+wait 200
+notetoolbar on
+click 100 100
+wait 300
+noteedit 0 on
+shown toolbar
+inwork toolbar
+fits toolbar
+# Table on selection preserves text, clipboard, and adds trailing blank line for typing after
+key Ctrl+a
+wait 50
+key Backspace
+wait 50
+type hello
+wait 100
+key Ctrl+a
+wait 50
+cliptext set USER_CLIPBOARD_123
+target toolbar
+click 276 20
+wait 150
+cliptext is USER_CLIPBOARD_123
+target note 0
+noteedit 0 on
+notetext 0 hello
+notetext 0 | Col 1 | Col 2 |
+type after
+wait 100
+notetext 0 after
+# Link on empty selection places cursor inside (https://|)
+key Ctrl+a
+wait 50
+key Backspace
+wait 50
+target toolbar
+click 244 20
+wait 150
+target note 0
+type example.com
+wait 100
+notetext 0 [link](https://example.com)
+# Formula on empty selection inserts cursor-ready $|$
+key Ctrl+a
+wait 50
+key Backspace
+wait 50
+target toolbar
+click 308 20
+wait 150
+target note 0
+type a+b
+wait 100
+notetext 0 $a+b$
+key Escape
+wait 300
+noteedit 0 off
+gone toolbar

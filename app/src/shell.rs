@@ -676,3 +676,35 @@ fn split_cmd(cmd: &str) -> (&str, &str) {
         None => (s, ""),
     }
 }
+
+// ---------- v1.2 photo widget: image picker (contract: .pipeline/SPEC.md Block C) ----------
+
+const IMAGE_FILTER: PCWSTR = w!("*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif");
+
+/// IFileOpenDialog with an image filter. None = cancelled. Needs COM (STA) on the calling thread.
+/// offscreen() / GF_SCRIPT: path from plat::take_file_pick(), the modal dialog is never shown.
+#[allow(dead_code)]
+pub fn pick_image_file(owner: HWND, en: bool) -> Option<PathBuf> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
+    if crate::plat::offscreen() {
+        return crate::plat::take_file_pick();
+    }
+    unsafe {
+        let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dlg.GetOptions().ok()?;
+        dlg.SetOptions(opts | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM).ok()?;
+        let name = HSTRING::from(if en { "Images" } else { "Изображения" });
+        let filters = [COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: IMAGE_FILTER }];
+        dlg.SetFileTypes(&filters).ok()?;
+        let _ = dlg.SetTitle(&HSTRING::from(if en { "Choose a photo" } else { "Выберите фото" }));
+        // Show fails with ERROR_CANCELLED when the user closes the dialog
+        dlg.Show((!owner.is_invalid()).then_some(owner)).ok()?;
+        let item = dlg.GetResult().ok()?;
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        s.filter(|s| !s.is_empty()).map(PathBuf::from)
+    }
+}

@@ -22,7 +22,7 @@
 //   page N                            switches Panel page via the SAME Rust handler as clicking gear/back
 //                                     (sets Panel.page = N AND runs fit_panel when opening settings, N == 1).
 //   inwork T                          fails unless window T's OS rect (plat::rect_of) lies completely inside
-//                                     win::work_area() (left >= wa.left, top >= wa.top, right <= wa.right,
+//                                     win::work_area_for_rect(window) (left >= wa.left, top >= wa.top, right <= wa.right,
 //                                     bottom <= wa.bottom).
 //   zoomend tile NAME                 fails unless the last recorded zoom-view rect of the target panel
 //                                     (plat::last_zoom_rect(window)) exists and equals tile NAME's OS rect
@@ -74,6 +74,9 @@ use slint::ComponentHandle;
 
 use crate::plat::{self, Ptr};
 
+#[path = "script_v12.rs"]
+mod v12;
+
 const STEP_MS: u64 = 20; // pause after each command: lets the event loop render
 
 thread_local! {
@@ -117,12 +120,14 @@ enum Cmd {
     Gone(String),
     Opt(String, i32),
     Autostart(bool),
+    V12(v12::CmdV12),
 }
 
 #[derive(Clone, Debug)]
 enum DropTo {
     Tile(String),
     Panel(f32, f32),
+    Photo(usize),
 }
 
 /// Desktop file system changes made while the app runs (watcher tests). Paths relative to the desktop.
@@ -241,14 +246,18 @@ fn parse(text: &str) -> Result<Vec<(usize, String, Cmd)>, String> {
                 }
             }
             "extdrop" | "extdrop_copy" | "extdrop_deny" => {
-                // extdrop tile NAME REL | extdrop panel X Y REL (REL may hold spaces: rest of the line)
+                // extdrop tile NAME REL | extdrop panel X Y REL | extdrop photo N REL
                 let to = match a.next() {
                     Some("tile") => DropTo::Tile(a.next().ok_or_else(|| err("missing tile name".into()))?.to_string()),
                     Some("panel") => {
                         let x = num(a.next()).map_err(err)?;
                         DropTo::Panel(x, num(a.next()).map_err(err)?)
                     }
-                    _ => return Err(err("expected tile NAME or panel X Y".into())),
+                    Some("photo") => {
+                        let idx = a.next().ok_or_else(|| err("missing photo index".into()))?.parse::<usize>().map_err(|e| err(e.to_string()))?;
+                        DropTo::Photo(idx)
+                    }
+                    _ => return Err(err("expected tile NAME, panel X Y, or photo N".into())),
                 };
                 let rel = a.collect::<Vec<_>>().join(" ");
                 if rel.is_empty() {
@@ -294,13 +303,16 @@ fn parse(text: &str) -> Result<Vec<(usize, String, Cmd)>, String> {
                 };
                 push(Cmd::Autostart(want));
             }
-            _ => return Err(err("unknown command".into())),
+            _ => match v12::parse_v12(word, rest).map_err(err)? {
+                Some(c) => push(Cmd::V12(c)),
+                None => return Err(err("unknown command".into())),
+            },
         }
     }
     Ok(v)
 }
 
-/// Run `f` with the window named by `t` (panel | hint | tile NAME).
+/// Run `f` with the window named by `t` (panel | hint | tile NAME | pinned NAME | note N | photo N | toolbar).
 fn with_window<R>(t: &str, f: impl FnOnce(&slint::Window) -> R) -> Result<R, String> {
     let g = crate::g();
     match t.split_once(' ').map_or((t, ""), |(a, b)| (a, b.trim())) {
@@ -313,7 +325,7 @@ fn with_window<R>(t: &str, f: impl FnOnce(&slint::Window) -> R) -> Result<R, Str
             let t = tiles.iter().find(|(d, _)| d.file_name().is_some_and(|n| n.to_string_lossy() == name));
             t.map(|(_, t)| f(t.window())).ok_or_else(|| format!("no tile {name}"))
         }
-        _ => Err(format!("bad target '{t}'")),
+        (head, tail) => v12::with_window_v12(head, tail, f).unwrap_or_else(|| Err(format!("bad target '{t}'"))),
     }
 }
 
@@ -347,6 +359,12 @@ fn key_of(name: &str) -> Option<Key> {
         "Tab" => Key::Tab,
         "Backspace" => Key::Backspace,
         "Delete" => Key::Delete,
+        "LeftArrow" => Key::LeftArrow,
+        "RightArrow" => Key::RightArrow,
+        "UpArrow" => Key::UpArrow,
+        "DownArrow" => Key::DownArrow,
+        "Home" => Key::Home,
+        "End" => Key::End,
         _ => return None,
     })
 }
@@ -380,11 +398,19 @@ fn exec(r: &mut Run, c: &Cmd) -> Result<u64, String> {
             }
         }
         Cmd::Key(k) => {
-            let k = key_of(k).ok_or_else(|| format!("unknown key {k}"))?;
-            with_window(&r.target, |w| {
-                w.dispatch_event(WindowEvent::KeyPressed { text: k.into() });
-                w.dispatch_event(WindowEvent::KeyReleased { text: k.into() });
-            })?;
+            if k.starts_with("Ctrl+") {
+                let mut ok = false;
+                with_window(&r.target, |w| ok = v12::dispatch_combo_key(w, k))?;
+                if !ok {
+                    return Err(format!("unknown key {k}"));
+                }
+            } else {
+                let k = key_of(k).ok_or_else(|| format!("unknown key {k}"))?;
+                with_window(&r.target, |w| {
+                    w.dispatch_event(WindowEvent::KeyPressed { text: k.into() });
+                    w.dispatch_event(WindowEvent::KeyReleased { text: k.into() });
+                })?;
+            }
         }
         Cmd::Type(t) => {
             with_window(&r.target, |w| {
@@ -461,7 +487,7 @@ fn exec(r: &mut Run, c: &Cmd) -> Result<u64, String> {
         }
         Cmd::InWork(t) => {
             let rect = with_window(t, plat::rect_of)?.ok_or("no window")?;
-            let wa = crate::win::work_area();
+            let wa = crate::win::work_area_for_rect(rect);
             r.note(&format!(
                 "  {t}: [{},{},{},{}] in wa [{},{},{},{}]",
                 rect.left, rect.top, rect.right, rect.bottom, wa.left, wa.top, wa.right, wa.bottom
@@ -511,6 +537,10 @@ fn exec(r: &mut Run, c: &Cmd) -> Result<u64, String> {
                 DropTo::Panel(x, y) => {
                     let (p, _) = crate::main_panel().ok_or("no panel")?;
                     plat::drop_at(p.window(), *x, *y, &[src], *copy)
+                }
+                DropTo::Photo(i) => {
+                    let w = crate::widgets_ui::photo_window(*i).ok_or_else(|| format!("no photo {i}"))?;
+                    plat::drop_at(w.window(), 20.0, 20.0, &[src], *copy)
                 }
             };
             match (*deny, taken) {
@@ -607,6 +637,7 @@ fn exec(r: &mut Run, c: &Cmd) -> Result<u64, String> {
                 return Err(format!("panel autostart = {ui_on}, expected {want}"));
             }
         }
+        Cmd::V12(c) => v12::exec_v12(c, &r.desktop, &|t, f| with_window(t, |w| f(w)))?,
     }
     Ok(STEP_MS)
 }

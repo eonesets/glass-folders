@@ -1,6 +1,9 @@
 // Кратко: интерфейс — окно открытой папки (Panel) и плитка папки на столе (Tile).
 // Geometry is computed in Rust (model.rs); this file only draws.
 
+import { AddMenu, PlusBtn } from "widgets.slint";
+export { PhotoWidget, NoteWidget, NoteToolbar } from "widgets.slint";
+
 
 export struct SlotData {
     name: string,
@@ -372,6 +375,12 @@ export component Panel inherits Window {
     in property <bool> pinned; // pinned open on the desktop (tile hidden)
     in property <int> isize: 1; // icon size 0..2 (settings page)
     in property <bool> en; // UI language: true = English, false = Russian
+    in property <bool> note-toolbar: true; // settings: formatting toolbar for notes
+    in-out property <bool> chrome-open: true; // pinned folder header visible
+    in-out property <bool> add-open: false; // "+" widget creation menu open
+    callback create-widget(string); // "note" | "photo_file" | "photo_clip"
+    callback wake-chrome(); // click on empty frame of collapsed pinned folder
+    callback collapse-chrome(); // Escape on open pinned folder
     callback toggle-pin();
     callback hover(int, length, length, length, length); // slot id (-1 = none) + its rect, window coords
     callback launch(int);
@@ -421,8 +430,9 @@ export component Panel inherits Window {
     in-out property <length> land-x;
     in-out property <length> land-y;
 
-    property <length> pad: 16px;
-    property <length> top: 48px;
+    property <bool> chrome-vis: !pinned || chrome-open || page == 1;
+    property <length> pad: chrome-vis ? 16px : 10px;
+    property <length> top: chrome-vis ? 48px : 10px;
     // group header: title and/or dot -> 30px; none -> plate hugs its slots (main.rs App::head, model::set_header)
     property <length> head: names || dots ? 30px : 0px;
     property <int> pick-target: -1;
@@ -433,9 +443,9 @@ export component Panel inherits Window {
     property <color> fg: dark ? #ffffff : #1b1b1b;
     property <color> accent: dark ? #60cdff : #005fb8;
     // settings page needs room: panel grows while it is shown
-    // folder page: hugs its groups, but the header keeps 3 buttons + a drag strip (buttons slide left with the edge)
-    out property <length> min-w: page == 1 ? 372px : 168px;
-    out property <length> settings-h: 846px;
+    // folder page: hugs its groups, keeping 168px header min-w while chrome is open (0px when collapsed)
+    out property <length> min-w: page == 1 ? 372px : (chrome-vis ? 168px : 0px);
+    out property <length> settings-h: 930px;
 
     in property <bool> grow-anim; // window size glides (groups make room, unfold, settings); off while opening
     width: max(grid-w + 2 * pad, min-w);
@@ -480,9 +490,13 @@ export component Panel inherits Window {
     fs := FocusScope {
         key-pressed(e) => {
             if (e.text == Key.Escape) {
-                if (page == 1) {
+                if (add-open) {
+                    add-open = false;
+                } else if (page == 1) {
                     page = 0;
                     root.page-changed(0);
+                } else if (pinned && chrome-open) {
+                    root.collapse-chrome();
                 } else if (!pinned) {
                     root.close-panel();
                 }
@@ -503,8 +517,13 @@ export component Panel inherits Window {
     body := Rectangle {
         opacity: reveal;
 
+        // collapsed pinned folder: clicking empty frame wakes the header; slots sit above and launch directly
+        if pinned && !chrome-open && page == 0: TouchArea {
+            clicked => { root.wake-chrome(); }
+        }
+
         // header = drag handle (buttons below are on top of it)
-        TouchArea {
+        if chrome-vis: TouchArea {
             x: 0;
             y: 0;
             width: parent.width - 138px;
@@ -516,15 +535,26 @@ export component Panel inherits Window {
             }
         }
 
-        if page == 0 && ptitle: Dot {
-            x: pad + 2px;
+        // "+" widget creator circle button (x: 6..30, y: 6..30, center 18, 18)
+        if chrome-vis && page == 0: PlusBtn {
+            x: 6px;
+            y: 6px;
+            dark: root.dark;
+            open: root.add-open;
+            clicked => { root.add-open = !root.add-open; }
+        }
+        if chrome-vis && page == 0 && ptitle && parent.width > 190px: Dot {
+            x: 36px;
             y: 17px;
             c: folder-tint;
             empty: !folder-colored;
             dark: root.dark;
-            clicked => { root.pick-for(-1, pad, 36px); }
+            clicked => {
+                root.add-open = false;
+                root.pick-for(-1, 36px, 36px);
+            }
         }
-        if page == 1: CapButton {
+        if chrome-vis && page == 1: CapButton {
             x: 0;
             y: 0;
             glyph: "\u{E72B}"; // back arrow
@@ -536,9 +566,9 @@ export component Panel inherits Window {
                 root.page-changed(0);
             }
         }
-        Text {
+        if chrome-vis: Text {
             visible: page == 1 || ptitle;
-            x: page == 0 ? pad + 26px : 50px;
+            x: page == 0 ? 56px : 50px;
             y: page == 0 ? 12px : 0px; // settings title: centered with back arrow / gear (36px buttons)
             height: page == 0 ? 24px : 36px;
             width: parent.width - self.x - 142px;
@@ -550,35 +580,42 @@ export component Panel inherits Window {
             vertical-alignment: center;
             color: fg;
         }
-        CapButton {
+        if chrome-vis: CapButton {
             x: parent.width - 138px;
             y: 0;
             glyph: "\u{E713}"; // settings gear
             glyph-size: 14px;
             dark: root.dark;
             clicked => {
+                root.add-open = false;
                 page = page == 1 ? 0 : 1;
                 root.page-changed(page);
             }
         }
         // pin: folder stays open on the desktop, its tile hides; again = unpin
-        CapButton {
+        if chrome-vis: CapButton {
             x: parent.width - 92px;
             y: 0;
             glyph: pinned ? "\u{E77A}" : "\u{E718}"; // unpin / pin
             glyph-color: pinned ? root.accent : root.fg;
             glyph-size: 14px;
             dark: root.dark;
-            clicked => { root.toggle-pin(); }
+            clicked => {
+                root.add-open = false;
+                root.toggle-pin();
+            }
         }
-        CapButton {
+        if chrome-vis: CapButton {
             x: parent.width - 46px;
             y: 0;
             glyph: "\u{E8BB}"; // close X
             danger: true;
             dark: root.dark;
             border-top-right-radius: 8px;
-            clicked => { root.close-panel(); }
+            clicked => {
+                root.add-open = false;
+                root.close-panel();
+            }
         }
 
         // ---------- folder page ----------
@@ -1123,10 +1160,33 @@ export component Panel inherits Window {
                 }
             }
 
+            SectionTitle {
+                x: pad + 2px;
+                y: top + 748px;
+                text: (root.en ? "Notes" : "Заметки");
+                dark: root.dark;
+            }
+            Card {
+                x: pad;
+                y: top + 772px;
+                width: cw;
+                height: 44px;
+                dark: root.dark;
+                SwitchRow {
+                    y: 0;
+                    height: 44px;
+                    label: (root.en ? "Formatting toolbar" : "Панель форматирования");
+                    on: root.note-toolbar;
+                    dark: root.dark;
+                    accent: root.accent;
+                    toggled => { root.set-opt("note_toolbar", root.note-toolbar ? 0 : 1); }
+                }
+            }
+
             // quit: quiet text button, red only on hover
             qb := Rectangle {
                 x: pad;
-                y: top + 748px;
+                y: top + 832px;
                 width: 180px;
                 height: 34px;
                 border-radius: 6px;
@@ -1152,6 +1212,17 @@ export component Panel inherits Window {
                     mouse-cursor: pointer;
                     clicked => { root.quit(); }
                 }
+            }
+        }
+
+        if chrome-vis && page == 0 && add-open: AddMenu {
+            x: 6px;
+            y: 34px;
+            dark: root.dark;
+            en: root.en;
+            pick(id) => {
+                root.add-open = false;
+                root.create-widget(id);
             }
         }
     }

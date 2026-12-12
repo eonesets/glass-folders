@@ -8,6 +8,7 @@ slint = { version = "1", default-features = false, features = ["std", "compat-1-
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 png = "0.18"
+pulldown-cmark = "0.13"
 # #[implement] (COM drop target) expands to ::windows_core paths; same version windows 0.61 already uses
 windows-core = "0.61"
 windows = { version = "0.61", features = [
@@ -35,6 +36,8 @@ windows = { version = "0.61", features = [
     "Win32_System_SystemServices",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_IO",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
 ] }
 
 [build-dependencies]

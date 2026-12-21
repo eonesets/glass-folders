@@ -1,5 +1,5 @@
 // Кратко: тесты v1.1 (TDD, пишутся до кода): анимация zoom, масштаб картинки, кэш снимка, внешний дроп,
-// автоподхват папок, автозапуск в реестре, порядок окон при Win+D. Спека: .pipeline/SPEC.md.
+// автоподхват папок, автозапуск в реестре, порядок окон при Win+D. Спека: docs/dev/STATUS.md.
 //
 // API contracts these tests expect (production code must provide them):
 //   A1 crate::zoom_rect(tile: RECT, panel: RECT, p: f32) -> RECT        exact tile at p=0, panel at p=1, per-edge lerp
@@ -724,6 +724,32 @@ mod reg {
         pub fn value(&self) -> Option<String> {
             read_val(&self.0)
         }
+        /// Write a raw "GlassFolders" value, e.g. one left behind by an older exe location.
+        pub fn write_value(&self, val: &str) {
+            use windows::Win32::System::Registry::{RegCreateKeyExW, REG_OPTION_NON_VOLATILE};
+            let mut hkey = HKEY::default();
+            let st = unsafe {
+                RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    &HSTRING::from(self.0.as_str()),
+                    Some(0),
+                    None,
+                    REG_OPTION_NON_VOLATILE,
+                    KEY_SET_VALUE,
+                    None,
+                    &mut hkey,
+                    None,
+                )
+            };
+            assert_eq!(st, ERROR_SUCCESS);
+            let wide: Vec<u16> = val.encode_utf16().chain(std::iter::once(0)).collect();
+            let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
+            let res = unsafe { RegSetValueExW(hkey, w!("GlassFolders"), Some(0), REG_SZ, Some(bytes)) };
+            unsafe {
+                let _ = RegCloseKey(hkey);
+            }
+            assert_eq!(res, ERROR_SUCCESS);
+        }
     }
 
     impl Drop for Key {
@@ -758,6 +784,22 @@ fn autostart_off_twice_is_fine() {
     assert!(crate::shell::set_autostart_at(&k.0, false));
     assert!(crate::shell::set_autostart_at(&k.0, false));
     assert!(!crate::shell::autostart_enabled_at(&k.0));
+    real.assert_unchanged();
+}
+
+#[test]
+fn autostart_stale_exe_path_reads_as_disabled() {
+    let real = reg::RealRunGuard::new();
+    let k = reg::Key::new("stale");
+    // the exe was moved / unzipped elsewhere after autostart was enabled: Windows would try the old path
+    let stale = "\"C:\\Old\\Glass Folders\\glass-folders.exe\"";
+    k.write_value(stale);
+    assert_eq!(k.value().as_deref(), Some(stale));
+    assert!(!crate::shell::autostart_enabled_at(&k.0), "stale path must read as disabled");
+    // enabling again rewrites it to the current exe
+    assert!(crate::shell::set_autostart_at(&k.0, true));
+    assert!(crate::shell::autostart_enabled_at(&k.0));
+    assert_eq!(k.value(), Some(exe_value()));
     real.assert_unchanged();
 }
 

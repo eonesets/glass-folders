@@ -1,5 +1,5 @@
 // Кратко: формулы TeX для заметок v1.2 — разбор в дерево и рисование в картинку RGBA (GDI alpha-mask + векторы).
-// Contract: .pipeline/SPEC.md Block D (math.rs). Tests: markdown_math_tests.rs.
+// Tests: markdown_math_tests.rs.
 // Never panics on broken TeX (unclosed groups, lone '\', unknown commands).
 #![allow(dead_code)]
 

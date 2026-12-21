@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in Glass Folders is broken or behaves unexpectedly
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please check that you are on the latest release before filing.
+        For security issues use the private advisory link in [SECURITY.md](../blob/main/SECURITY.md) instead.
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: From the release tag or file properties
+      placeholder: "1.2.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Run `winver` — include the build number
+      placeholder: "Windows 11 24H2, build 26100.xxxx"
+    validations:
+      required: true
+  - type: dropdown
+    id: scale
+    attributes:
+      label: Display scaling
+      options:
+        - 100%
+        - 125%
+        - 150%
+        - 175% or more
+        - Multiple monitors / mixed scaling
+        - Not sure
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open folder ...
+        2. Drag ...
+        3. ...
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots, logs, or anything else
+      description: Drag-and-drop files here. `%APPDATA%\glass-folders\settings.json` and a folder's `.glassfolder.json` often help.

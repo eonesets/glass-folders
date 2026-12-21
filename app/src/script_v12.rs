@@ -1,4 +1,4 @@
-// Кратко: команды v1.2 для headless UI-сценариев (см. .pipeline/SPEC.md раздел 3). Вынесено из script.rs.
+// Кратко: команды v1.2 для headless UI-сценариев (v1.2). Вынесено из script.rs.
 
 use std::path::Path;
 

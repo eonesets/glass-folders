@@ -3,7 +3,7 @@
 # выделении без потери редактирования и с восстановлением исходного буфера обмена пользователя; выключение настройки
 # сразу прячет панель и она больше не появляется; включение — снова появляется; Esc прячет панель.
 #
-# Command contracts: .pipeline/SPEC.md section 3 (notetoolbar on|off, target toolbar / note N, deactivate, noteedit N on|off,
+# Command contracts: src/script_v12.rs (notetoolbar on|off, target toolbar / note N, deactivate, noteedit N on|off,
 # notetext, cliptext set/is, key Ctrl+a, inwork toolbar, fits toolbar);
 # `opt KEY V` = existing set_opt command (same handler as the settings switch).
 # Window-taking commands (target, shown, gone, fits, inwork, shot, click) accept target `toolbar` (gone = absent or hidden).

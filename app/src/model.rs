@@ -1,4 +1,4 @@
-﻿// Кратко: чтение папки со стола (группы = подпапки), настройки в .glassfolder.json, раскладка групп по сетке.
+// Кратко: чтение папки со стола (группы = подпапки), настройки в .glassfolder.json, раскладка групп по сетке.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -635,7 +635,7 @@ pub fn save_settings(s: &Settings) {
 }
 
 // ---------- v1.2 Block B: pinned folder chrome (header) auto-collapse ----------
-// Contract: .pipeline/SPEC.md Block B, tests: chrome_tests.rs. UI wiring in main.rs comes later.
+// Pinned folder chrome (auto-collapse header). Tests: chrome_tests.rs.
 
 /// Panel paddings (logical px). Open = same as app.slint Panel (pad 16, header 48); closed = thin frame.
 const CHROME_PAD: f32 = 16.0;

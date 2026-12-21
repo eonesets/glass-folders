@@ -1,5 +1,5 @@
 // Кратко: тесты Блока A (TDD, пишутся до кода): хранилище виджетов widgets.json, заметки/фото на диске,
-// удаление с чисткой связей, геометрия окон виджетов, меню «+» и трей, настройка note_toolbar. Спека: .pipeline/SPEC.md.
+// удаление с чисткой связей, геометрия окон виджетов, меню «+» и трей, настройка note_toolbar. Спека: docs/dev/STATUS.md.
 //
 // Run only this block: cargo test --manifest-path app/Cargo.toml widgets_tests
 // Isolation: every test uses its own temp `base` dir (never real %APPDATA%), removed on drop.

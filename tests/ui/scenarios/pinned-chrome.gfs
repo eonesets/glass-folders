@@ -3,7 +3,7 @@
 # шапку; Esc сворачивает; из настроек Esc -> обратно к группам (шапка открыта) -> ещё Esc сворачивает; уход фокуса из настроек сворачивает.
 # Окно всегда целиком на экране и совпадает по размеру с нарисованным.
 #
-# Command contracts: .pipeline/SPEC.md section 3 (target pinned NAME, deactivate TARGET, chrome TARGET open|closed, lastlaunch).
+# Command contracts: src/script_v12.rs (target pinned NAME, deactivate TARGET, chrome TARGET open|closed, lastlaunch).
 # Window-taking commands (target, shown, fits, inwork, shot, key, click) accept target `pinned NAME`.
 # Layout contract (Games panel page 0, width 168 = min-w): "+" center (18, 18), gear x 30..76 (center 53, 18), pin x 76..122 (center 99, 18).
 # Collapsed pinned panel (Games has 1 loose item chess.bat in 1 group with model::HEAD = 30px, Slot = 76x76px):

@@ -22,7 +22,7 @@ const MAX_POLLS: u32 = 120;
 
 /// Real run (not a test, icons not kept on purpose): tiled folders' own desktop icons are hidden.
 pub(crate) fn hides_icons() -> bool {
-    std::env::var("GF_SCRIPT").is_err() && std::env::var("GF_KEEP_ICONS").is_err()
+    !crate::dev::flag("GF_SCRIPT") && !crate::dev::flag("GF_KEEP_ICONS")
 }
 
 /// Home spot (icon place to restore on quit) per folder: where Explorer has the icon.

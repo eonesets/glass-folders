@@ -1,5 +1,5 @@
-Кратко: что решили про приложение «стеклянные папки» на рабочем столе — ответы Тимы на вопросы и технический выбор.
-Дизайн-макеты: docs/mockups.html. 
+Summary: decisions for the desktop "glass folders" app — requirements and technical choices.
+Design mockups: docs/mockups.html. Some early notes are kept for history; current behaviour lives in the code and README.
 
 # glass-folders — spec (decisions 2026-11-22)
 
@@ -24,7 +24,8 @@ Style: Windows 11 design language (Fluent): matte acrylic/mica glass, rectangula
 
 ## Folder-based model (user idea, core principle)
 - Widget = a real folder on Desktop. New folder on desktop -> new widget automatically.
-- Groups = subfolders inside it (GAMES\Шутеры\...). Loose shortcuts in folder root -> group "Разное".
+- Groups = subfolders inside it (GAMES\Shooters\...). Loose shortcuts in the folder root -> group "Misc"
+  (shown as "Разное" / "Misc" depending on the UI language).
 - Layout extras (group size, colors, order) stored in a hidden file inside the folder (e.g. `.glassfolder.json`, hidden attr). Windows ignores it.
 - Uninstall app -> native desktop icons restored, everything stays plain folders/subfolders. Zero lock-in.
 - Install app -> picks up existing folders as widgets. No import step.

@@ -1,7 +1,7 @@
 # Кратко: кнопка «+» в кружке слева в шапке папки -> меню из 3 пунктов -> «Заметка» создаёт заметку, «Фото из буфера» — фото,
 # «Фото из файла…» с неподходящим/несуществующим файлом ничего не создаёт; widgets.json и папки виджетов появляются в тестовом APPDATA.
 #
-# Command contracts: .pipeline/SPEC.md section 3 (notecount, photocount, widgetfile, clipimg, pickfile, target note N / photo N).
+# Command contracts: src/script_v12.rs (notecount, photocount, widgetfile, clipimg, pickfile, target note N / photo N).
 # Window-taking commands (target, shown, hidden, gone, fits, inwork, shot) accept the new targets note N / photo N / pinned NAME / toolbar.
 # Layout contract (app.slint Panel, page 0):
 #   "+" circle button: x 6..30, y 6..30 (center 18, 18). Panel min-w stays 168px.

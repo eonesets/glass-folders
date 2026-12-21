@@ -1,5 +1,5 @@
 // Кратко: разбор Markdown заметок v1.2 (GFM: таблицы, чекбоксы, ссылки, формулы) + правки текста кнопками панели.
-// Contract: .pipeline/SPEC.md Block D. Tests: markdown_math_tests.rs.
+// Tests: markdown_math_tests.rs.
 // All text offsets (sel_start / sel_end) are BYTE offsets into UTF-8 (Slint TextEdit); clamped to char boundary.
 #![allow(dead_code)]
 

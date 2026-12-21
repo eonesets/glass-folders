@@ -6,6 +6,7 @@
 
 slint::include_modules!();
 mod desk;
+mod dev;
 mod icons;
 mod model;
 mod plat;
@@ -16,7 +17,7 @@ mod shell;
 mod watch;
 mod win;
 #[cfg(test)] mod v11_tests;
-// v1.2 (see .pipeline/SPEC.md)
+// v1.2: notes, photos, pinned-header chrome
 mod markdown;
 mod math;
 mod note_render;
@@ -165,15 +166,17 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     // headless test (GF_SCRIPT): no real input, invisible windows, desktop icons untouched
-    let script = std::env::var("GF_SCRIPT").ok().map(PathBuf::from);
+    let script = dev::env("GF_SCRIPT").map(PathBuf::from);
     if script.is_some() {
         plat::set_virtual_cursor();
-    } else {
-        guard::mark_running(); // a guard of a killed older run leaves the folders to us
+        dev::mark_testing_build();
+    } else if !guard::mark_running() {
+        // a guard of a killed older run leaves the folders to us; a live instance already owns this desktop
+        return Ok(());
     }
-    plat::set_offscreen(match std::env::var("GF_OFFSCREEN").as_deref() {
-        Ok("1") => true,
-        Ok("0") => false,
+    plat::set_offscreen(match dev::env("GF_OFFSCREEN").as_deref() {
+        Some("1") => true,
+        Some("0") => false,
         _ => script.is_some(),
     });
     win::com_init();
@@ -301,7 +304,7 @@ fn make_panel() -> Result<(Panel, Shared), slint::PlatformError> {
     plat::set_zoom(panel.window(), g().set.borrow().zoom());
     {
         let (a, p) = (app.clone(), panel.as_weak());
-        let stay = std::env::var("GF_STAY").is_ok(); // dev: keep panel open on focus loss
+        let stay = dev::flag("GF_STAY"); // dev: keep panel open on focus loss
         plat::set_on_deactivate(panel.window(), move || {
             if let Some(p) = p.upgrade() {
                 widgets_ui::on_panel_deactivate(&p, &a, stay);
@@ -1150,7 +1153,7 @@ fn make_tiles(desktop: &Path, killed: &HashMap<PathBuf, POINT>) -> Result<HashMa
         native.insert(k.clone(), *p);
     }
     // dev: GF_DUMP_ICONS=file writes where Explorer has each desktop icon
-    if let Ok(out) = std::env::var("GF_DUMP_ICONS") {
+    if let Some(out) = dev::env("GF_DUMP_ICONS") {
         let txt: String = native.iter().map(|(p, pt)| format!("{}\t{}\t{}\n", p.display(), pt.x, pt.y)).collect();
         let _ = std::fs::write(out, txt);
     }
@@ -1160,8 +1163,7 @@ fn make_tiles(desktop: &Path, killed: &HashMap<PathBuf, POINT>) -> Result<HashMa
         .filter_map(|f| f.cfg.tile)
         .map(|[x, y, w, h]| RECT { left: x, top: y, right: x + w, bottom: y + h })
         .collect();
-    let dev_row = std::env::var("GF_TILE_AT")
-        .ok()
+    let dev_row = dev::env("GF_TILE_AT")
         .and_then(|v| v.split_once(',').map(|(a, b)| (a.parse::<i32>().unwrap_or(0), b.parse::<i32>().unwrap_or(0))));
 
     for (i, f) in folders.into_iter().enumerate() {
@@ -1665,7 +1667,7 @@ fn remove_tile(dir: &Path) {
 
 /// New desktop folders: tiles (near their icon, else a free spot), icons prefetched, folder icons hidden.
 fn add_tiles(dirs: &[PathBuf]) {
-    let native = if std::env::var("GF_SCRIPT").is_ok() { HashMap::new() } else { desk::icon_positions().unwrap_or_default() };
+    let native = if dev::flag("GF_SCRIPT") { HashMap::new() } else { desk::icon_positions().unwrap_or_default() };
     let mut taken: Vec<RECT> = g().tiles.borrow().iter().filter_map(|(_, t)| plat::rect_of(t.window())).collect();
     let ipx = main_panel().map(|(p, _)| px(48.0, icon_scale(p.window()))).unwrap_or(48);
     for d in dirs {
@@ -2047,7 +2049,7 @@ fn rescan(panel: &Panel, app: &Shared, root: &Path) {
 /// by glass level. Env GF_FAKE_GLASS=1: old fallback, frosted copy of wallpaper under the tile.
 fn reblur(t: &Tile, dark: bool, glass: i32) {
     t.set_glass(glass);
-    if std::env::var("GF_FAKE_GLASS").is_err() {
+    if !dev::flag("GF_FAKE_GLASS") {
         return;
     }
     let p = t.window().position();

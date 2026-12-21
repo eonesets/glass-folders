@@ -2,7 +2,7 @@
 
 English · [Русский](README.ru.md)
 
-[![Latest release](https://img.shields.io/github/v/release/eonesets/glass-folders)](../../releases/latest) [![Downloads](https://img.shields.io/github/downloads/eonesets/glass-folders/total)](../../releases)
+[![Latest release](https://img.shields.io/github/v/release/eonesets/glass-folders)](https://github.com/eonesets/glass-folders/releases/latest) [![Downloads](https://img.shields.io/github/downloads/eonesets/glass-folders/total)](https://github.com/eonesets/glass-folders/releases) [![CI](https://github.com/eonesets/glass-folders/actions/workflows/ci.yml/badge.svg)](https://github.com/eonesets/glass-folders/actions/workflows/ci.yml)
 
 Phone-style folders for the Windows desktop.
 Every folder on your desktop becomes a glass tile with app icons. Click it, and a panel opens with your shortcuts sorted into groups.
@@ -27,9 +27,11 @@ A plain folder icon tells you nothing until you open it. On a phone, four small 
 
 ![Settings](docs/media/en/settings.gif)
 
-**Pin.** Keep a folder open on the desktop as a widget.
+**Pin.** Keep a folder open on the desktop as a widget. Pinned folders collapse to a slim frame and wake when you point at them.
 
 ![Pin](docs/media/en/pin.gif)
+
+**Notes and photos.** Pin Markdown notes (tables, task lists, links, TeX math, formatting toolbar) and photos right on the desktop. Create them from the `+` button in any folder or from the tray menu.
 
 **Right-click a shortcut** (in a folder or on a tile) to rename it, change its icon, delete it, or uninstall the whole app. Uninstall finds the app's own uninstaller and asks first.
 
@@ -52,12 +54,13 @@ Close the app and you have the same plain folders as before. This holds even if 
 
 ## Install
 
-1. Download `glass-folders.zip` from [Releases](../../releases/latest) and unzip it.
+1. Download `glass-folders.zip` from [Releases](https://github.com/eonesets/glass-folders/releases/latest) and unzip it. Each release also ships `glass-folders.zip.sha256` if you want to verify the download.
 2. Run `glass-folders.exe`.
 3. To quit, right-click the tray icon and choose **Quit**, or open any folder → gear → **Quit app**.
 
 Requirements: Windows 11 with Transparency effects on (Settings → Personalization → Colors).
 The interface is in English and Russian (picked from your Windows language; switch it in settings). The exe is not signed, so Windows SmartScreen may ask you to confirm the first launch.
+See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## Light by design
 
@@ -66,12 +69,25 @@ About 10 MB on disk, 20–30 MB of memory, no CPU use while idle.
 
 ## Build
 
+Requirements: Windows 11 x64, [Rust](https://rustup.rs/) (stable, `rust-toolchain.toml` adds `rustfmt` and `clippy`),
+and Visual Studio Build Tools with the **Desktop development with C++** workload.
+
 ```
 cd app
-cargo build --release
+cargo build --release   # -> app/target/release/glass-folders.exe
+cargo test --release    # Rust unit tests
 ```
 
-The exe appears in `app/target/release/`.
+Headless UI scenarios (safe to run while you work; the `testing` feature enables the `GF_*` test hooks):
+
+```
+cd app
+cargo build --release --features testing
+cd ..
+powershell -File tests/ui/run.ps1
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the code map, guidelines and release process.
 
 ## License
 

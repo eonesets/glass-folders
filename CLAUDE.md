@@ -1,16 +1,25 @@
-Кратко: карта проекта для Claude — где что лежит в коде, как собрать и проверить. Читать это вместо всего кода; детали истории — в STATUS.md.
+Summary: project map for contributors and AI agents — where things live, how to build and test. Read this instead of the whole codebase; history: docs/dev/STATUS.md.
 
 # glass-folders — code map
 
 Windows desktop app: each Desktop folder -> glass tile on the desktop; click -> panel with groups (= subfolders).
-Rust + Slint 1.x, software renderer, own Win32 platform layer. State/progress: STATUS.md. Spec: docs/SPEC.md.
+Rust + Slint 1.x, software renderer, own Win32 platform layer. State/progress: docs/dev/STATUS.md. Spec: docs/SPEC.md.
 Rule: when files / key functions / props change, update this map in the same commit. Read only the code the task touches.
 
 ## Repo (public, github.com/eonesets/glass-folders)
 - README.md (EN) + README.ru.md, LICENSE (MIT), docs/media/*.gif = README demos. promo/ is gitignored (local social drafts).
-- Release: zip of glass-folders.exe + LICENSE.txt -> `gh release create vX.Y.Z`. Bump app/Cargo.toml version.
+- CHANGELOG.md (Keep a Changelog), CONTRIBUTING.md, SECURITY.md, rust-toolchain.toml.
+- `.github/workflows/ci.yml` — clippy, `cargo test --release`, release build, UI scenarios on windows-latest.
+- `.github/workflows/release.yml` — on a `v*` tag: tests + build + `glass-folders.zip` + `glass-folders.zip.sha256` + GitHub Release.
+  Bump app/Cargo.toml version and CHANGELOG.md first; local fallback: `gh release create vX.Y.Z`.
+- Internal planning notes: docs/dev/ (STATUS.md, TICKETS.md, review-*.md).
 
 ## Files (app/)
+- `build.rs` — compiles `ui/app.slint` and embeds the Windows resources (exe icon `icon.ico`, ProductName/version from
+  `CARGO_PKG_VERSION_*` via `winresource`). `icon.ico` = 16/32/48 BMP + 256 PNG entries of the tray folder mark.
+- `src/dev.rs` — `GF_*` developer/test environment hooks (`env`, `flag`): active in `cfg(test)` and with
+  `--features testing`; compiled to `None`/`false` in normal release builds. `testing` feature also adds the
+  `glass-folders-testing-hooks` marker that `tests/ui/run.ps1` checks before starting headless scenarios.
 - `ui/app.slint` — folder Panel, Tile, Hint, Ask, Fly; re-exports `PhotoWidget`, `NoteWidget`, `NoteToolbar` from `ui/widgets.slint`. Only draws; geometry comes from Rust.
   - Small controls on top: Dot, CapButton, Switch, Seg, Card, RowText, SwitchRow, Hairline, SectionTitle.
   - `Slot` — one shortcut cell 76px (also "+N" when more>0, "свернуть" when more<0).
@@ -39,7 +48,9 @@ Rule: when files / key functions / props change, update this map in the same com
   `App` = state of ONE folder window (folder, base/prev rects, ghost, target, lift, unfolded, anim, pinned).
   - panels: make_panel wires a window; panels[0] = the one tiles open; set_pin / pin_open (cfg "pin"); finish_close drops
     non-[0] windows. hint_at / hide_hint. set_opt applies to all panels (isize -> plat::set_zoom, icon_scale).
-  - startup: win::com_init (OLE STA) before platform -> make_tiles (add_tile per folder: wire, place, enable_tile_drop) -> hide::start. quit/panic -> give_back_icons.
+  - startup: guard args (`--guard-start` / `--guard`), `--uninstall-info`, then single-instance check (`guard::mark_running()`;
+    second instance for the same desktop + settings exits before any UI), win::com_init (OLE STA) before platform ->
+    make_tiles (add_tile per folder: wire, place, enable_tile_drop) -> hide::start. quit/panic -> give_back_icons.
   - external drop (files from Explorer / desktop): enable_tile_drop / enable_panel_drop (plat::enable_drop callbacks:
     drop-hot / drop-target highlight; panel_drop_dir = group under cursor or root) -> handle_external_drop
     (model::external_drop_ex, deferred shell::move_items fallback for Public Desktop / UAC / locked / cross-volume dirs, refresh_folder of target + source tiles/panels; tiled folder moved away -> sync_desktop).
@@ -116,29 +127,40 @@ Rule: when files / key functions / props change, update this map in the same com
   our hide attribute would loop) -> changed top-level entries (None = overflow) to main.rs.
 - `src/win.rs` — misc Win32: com_init (OleInitialize, STA), work_area / work_area_for_rect (monitor of a rect), acrylic glass, clear (frameless alpha popup), popup_menu / popup_menu_checked,
   Tray (Shell_NotifyIconW, 32x32 tray_icon_rgba, tray_menu_items, TaskbarCreated recovery + plat::schedule_desktop_reconcile, hidden top-level window), dark mode, work area, shell icons,
-  ShellExecute open (offscreen: plat::record_launched_path), open_url (markdown::is_safe_url gate), wallpaper blur fallback.
+  ShellExecute open (offscreen: plat::record_launched_path), open_url (markdown::is_safe_url gate, returns true only when
+  ShellExecuteW succeeds: HINSTANCE > 32), wallpaper blur fallback.
   v1.2 images: load_image_rgba (WIC, own ComScope, downscale only), clipboard_image_rgba ("PNG" -> CF_DIBV5/CF_DIB as .bmp).
   Tray items 10-12 = new note / photo / photo from clipboard.
-- `src/guard.rs` — folders back when the app is killed: after hide.rs hides the first folder, `--guard-start PID` -> `--guard PID` (launcher exits,
-  so the guard is outside the process tree) waits for PID, restores settings.homes unless a newer instance holds the
-  mutex Local\GlassFolders.Main. Clean quit clears homes -> guard does nothing. plat WM_CLOSE (non-panel) / WM_ENDSESSION
-  -> set_on_quit (give_back_icons). Test: `powershell -File tests/ui/guard.ps1` (hard kill, tree kill, close request).
+- `src/guard.rs` — single instance + folders back when the app is killed. `mark_running()` creates/opens the mutex
+  `Local\GlassFolders.Main.<hash(APPDATA, desktop)>` and returns false if it already exists (startup exits).
+  After hide.rs hides the first folder, `--guard-start PID` -> `--guard PID` (launcher exits, so the guard is outside the process tree)
+  waits for PID, restores settings.homes unless a newer instance holds that mutex. Clean quit clears homes -> guard does nothing.
+  plat WM_CLOSE (non-panel) / WM_ENDSESSION -> set_on_quit (give_back_icons). Test: `powershell -File tests/ui/guard.ps1`.
 - `src/shell.rs` — shortcut actions, shell move, + autostart: recycle (IFileOperation, undo-able), move_items (IFileOperation batch move with UAC elevation prompt), rename (keeps ext), pick_icon (PickIconDlg, .lnk/.url),
   uninstaller (registry Uninstall keys: DisplayIcon == target, else longest InstallLocation; never Windows dir / nameless keys),
-  run_uninstall, confirm; pick_image_file (IFileOpenDialog; offscreen: plat::take_file_pick); autostart_key (GF_AUTOSTART_KEY or Run), autostart_enabled / autostart_enabled_at, set_autostart / set_autostart_at.
+  run_uninstall, confirm; pick_image_file (IFileOpenDialog; offscreen: plat::take_file_pick); autostart_key (GF_AUTOSTART_KEY or Run),
+  autostart_enabled / autostart_enabled_at (true only if the stored value equals the quoted current exe — stale path reads off),
+  set_autostart / set_autostart_at.
   Dev: `glass-folders.exe --uninstall-info OUT FILE...` writes matches, runs nothing.
 
 ## Build / run / check
 - Build: `cd app; cargo build --release`. Running exe locks the file: stop THAT exe first (killed run is safe:
-  hidden folders restored on next start from settings "homes").
-- Tests: `cargo test --release` (model layout/gravity).
-- Run: `app/target/release/glass-folders.exe` (dev: `--open NAME`, env GF_STAY=1 keep panel open, GF_KEEP_ICONS=1,
-  GF_TILE_AT=x,y, GF_FAKE_GLASS=1, GF_DESKTOP=dir = demo folder instead of real Desktop).
-- UI tests (default, safe while user works): `powershell -File tests/ui/run.ps1 [name ...]` -> PASS/FAIL per
-  `tests/ui/scenarios/*.gfs`, PNGs + log in tests/ui/out/<name>/ (gitignored). Fresh demo desktop + APPDATA in %TEMP%.
-  GF_SCRIPT implies GF_OFFSCREEN=1 (windows invisible, click-through, never focused) + virtual cursor + no desktop icon hiding.
+  hidden folders restored on next start from settings "homes"). Release builds ignore all `GF_*` env hooks.
+- Tests: `cargo test --release` (unit tests: model, layout, registry/autostart, markdown, widgets, chrome, ...).
+- Run: `app/target/release/glass-folders.exe` (dev hooks need `cargo build --release --features testing`:
+  `--open NAME`, GF_STAY=1 keep panel open, GF_KEEP_ICONS=1, GF_TILE_AT=x,y, GF_FAKE_GLASS=1,
+  GF_DESKTOP=dir = demo folder instead of real Desktop, GF_DUMP_ICONS=file, GF_PERF=file).
+- UI tests (default, safe while user works): first `cargo build --release --features testing`, then
+  `powershell -File tests/ui/run.ps1 [name ...]` -> PASS/FAIL per `tests/ui/scenarios/*.gfs`, PNGs + log in
+  tests/ui/out/<name>/ (gitignored). Fresh demo desktop + APPDATA in %TEMP%.
+  `run.ps1` refuses to run if the exe lacks the `testing` marker (otherwise GF_SCRIPT would be ignored and the app
+  would use the real desktop). GF_SCRIPT implies GF_OFFSCREEN=1 (windows invisible, click-through, never focused)
+  + virtual cursor + no desktop icon hiding.
   Coords in scripts = logical px of window content; find them from a `shot` first. `#settings {json}` line = settings for that run.
   Not covered headless: DWM acrylic look, real timing on screen, Explorer icon hide/restore.
+- CI: `.github/workflows/ci.yml` runs clippy, `cargo test --release`, debug-free release build, then a second
+  `--features testing` build for the UI scenarios. Release: push a `v*` tag -> `release.yml` attaches
+  `glass-folders.zip` + SHA-256 to the GitHub Release.
 - Real-screen check (rare): synthetic mouse via PowerShell (SetCursorPos/mouse_event, CopyFromScreen) hijacks the user's PC.
   Such scripts MUST start with `& tests/ui/idle.ps1 -Require 120; if ($LASTEXITCODE) { exit 1 }` (abort if user active).
   Screen 2560x1440, scale 1. Careful: drags in the panel move REAL files (user's Desktop folders).

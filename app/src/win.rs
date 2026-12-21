@@ -27,7 +27,7 @@ pub fn com_init() {
 
 pub fn desktop_dir() -> PathBuf {
     // dev: GF_DESKTOP=dir uses a demo folder instead of the real Desktop (screenshots, GIFs)
-    if let Ok(d) = std::env::var("GF_DESKTOP") {
+    if let Some(d) = crate::dev::env("GF_DESKTOP") {
         return PathBuf::from(d);
     }
     unsafe {
@@ -612,11 +612,12 @@ pub fn open_url(url: &str) -> bool {
         crate::plat::record_opened_url(url);
         return true;
     }
-    unsafe {
+    let ok = unsafe {
         let u = HSTRING::from(url);
-        ShellExecuteW(None, w!("open"), &u, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
-    }
-    true
+        let r = ShellExecuteW(None, w!("open"), &u, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+        r.0 as isize > 32 // ShellExecuteW: > 32 = success, <= 32 = error code
+    };
+    ok
 }
 
 // ---------- images (photo widget) ----------

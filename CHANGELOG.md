@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Fixed
+- Tiles can no longer settle half off-screen: after a drag/resize (or when loading an old saved position) the tile
+  is kept fully inside its monitor's work area, stepping back one grid cell if snap would push it past the edge.
+
 ## [1.2.0] - 2026-12-22
 
 ### Added

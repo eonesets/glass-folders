@@ -81,6 +81,7 @@ Rule: when files / key functions / props change, update this map in the same com
   Sync: sync_plan -> FolderDiff {added, removed, kept} (our hidden tile folders stay kept), ignored_change (.glassfolder.json).
 - `src/plat.rs` — Slint platform on raw Win32: window per Slint window, DIB paint, mouse/keys, tile drag/resize
   (free follow, glide to cells on release), tile cell math (tile_cells/tile_size/snap_pos, TILE_NAMED, SNAP),
+  `fit_tile_pos`/`settle_tile` keep a tile fully inside its monitor's work area (snap steps back a cell at the edge),
   set_view (show part of panel = open animation, ZoomSnap cache + aspect-preserving scale_pixels), cursor_logical. Kind Panel/Tile/Hint; set_zoom (scale = dpi*zoom);
   set_pinned (pinned panel: bottom z, live glass; coalesced WM_TILES_DOWN keeps tiles under it).
   Win+D & wake protection: desktop_host() owner (GWLP_HWNDPARENT), SC_MINIMIZE blocked, fg_hook (EVENT_SYSTEM_FOREGROUND),

@@ -1097,3 +1097,33 @@ fn uipi_drop_fallback_policy() {
 fn ole_register_drag_drop_succeeds() {
     plat::test_ole_register_drag_drop();
 }
+
+// ---------- tile placement: never cut off at the work-area edge ----------
+
+#[test]
+fn fit_tile_pos_steps_back_from_the_right_edge() {
+    // 150% scale, 2256x1432 work area, 2x2 named tile = 162x171: one grid cell from the edge (2160) would stick out
+    let wa = rect(0, 0, 2256, 1432);
+    assert_eq!(plat::fit_tile_pos(2160, 0, 162, 171, 1.5, wa, true), (2088, 0));
+    assert_eq!(plat::fit_tile_pos(2088, 0, 162, 171, 1.5, wa, true), (2088, 0), "a tile that fits stays put");
+    assert_eq!(plat::fit_tile_pos(9999, 9999, 162, 171, 1.5, wa, true), (2088, 1260));
+    assert_eq!(plat::fit_tile_pos(-300, -200, 162, 171, 1.5, wa, true), (0, 0));
+}
+
+#[test]
+fn fit_tile_pos_off_grid_clamps_inside_work_area() {
+    let wa = rect(0, 0, 2256, 1432);
+    assert_eq!(plat::fit_tile_pos(2160, 0, 162, 171, 1.5, wa, false), (2094, 0));
+    assert_eq!(plat::fit_tile_pos(2500, -50, 162, 171, 1.5, wa, false), (2094, 0));
+    assert_eq!(plat::fit_tile_pos(100, 100, 162, 171, 1.5, wa, false), (100, 100));
+}
+
+#[test]
+fn fit_tile_pos_uses_work_area_origin_and_handles_oversized_tile() {
+    // work area not at (0, 0): the grid is measured from the work-area corner
+    let wa = rect(100, 50, 900, 650);
+    assert_eq!(plat::fit_tile_pos(940, 600, 108, 114, 1.0, wa, true), (868, 554));
+    assert_eq!(plat::fit_tile_pos(100, 50, 108, 114, 1.0, wa, true), (100, 50));
+    // tile bigger than the work area: stays at the top-left corner instead of going negative
+    assert_eq!(plat::fit_tile_pos(900, 600, 5000, 4000, 1.0, wa, true), (100, 50));
+}

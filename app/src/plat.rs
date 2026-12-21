@@ -305,6 +305,34 @@ pub fn snap_pos(x: i32, y: i32, s: f32) -> (i32, i32) {
     let snap = |v: i32, o: i32, pitch: f32| o + (((v - o) as f32 / (pitch * s)).round() * pitch * s).round() as i32;
     (snap(x, wa.left, CELL_W), snap(y, wa.top, CELL_H))
 }
+
+/// Position for a w x h tile at (x, y) fully inside `wa`: on the grid (origin = work-area corner) when `grid`,
+/// stepping back a cell if snapping would land past the right/bottom edge; off-grid = clamped to the work area.
+pub fn fit_tile_pos(x: i32, y: i32, w: i32, h: i32, s: f32, wa: RECT, grid: bool) -> (i32, i32) {
+    let axis = |v: i32, lo: i32, hi: i32, size: i32, pitch: f32| -> i32 {
+        let lim = hi - size;
+        if lim <= lo {
+            return lo;
+        }
+        if !grid {
+            return v.clamp(lo, lim);
+        }
+        let step = (pitch * s).max(1.0);
+        let max_n = (((lim - lo) as f32 / step).floor().max(0.0)) as i32;
+        let n = ((((v - lo) as f32 / step).round().max(0.0)) as i32).min(max_n);
+        (lo + (n as f32 * step).round() as i32).min(lim)
+    };
+    (axis(x, wa.left, wa.right, w, CELL_W), axis(y, wa.top, wa.bottom, h, CELL_H))
+}
+
+/// Final rect for a tile after a move/resize (or when loading a saved rect): size on whole cells,
+/// position on the grid (when `grid`), never cut off at the edge of its monitor's work area.
+pub fn settle_tile(rect: RECT, s: f32, grid: bool) -> RECT {
+    let (w, h) = snap_size(rect.right - rect.left, rect.bottom - rect.top, s);
+    let wa = crate::win::work_area_for_rect(RECT { left: rect.left, top: rect.top, right: rect.left + w, bottom: rect.top + h });
+    let (x, y) = fit_tile_pos(rect.left, rect.top, w, h, s, wa, grid);
+    RECT { left: x, top: y, right: x + w, bottom: y + h }
+}
 const DRAG_START: i32 = 4; // px before press becomes drag (else it is a click)
 /// Interval for timers that step an animation: "every frame". The event loop runs one pass per screen
 /// refresh while such a timer is due (DwmFlush), so each pass = one new frame, evenly spaced.
@@ -1391,11 +1419,10 @@ impl GfWindow {
                 let _ = GetWindowRect(self.hwnd.get(), &mut r);
             }
             if self.kind.get() == Kind::Tile {
-                // land: size on whole cells, place on grid (setting) -> short glide there
+                // land: size on whole cells, place on grid (setting), kept fully inside the work area -> short glide there
                 let s = self.scale.get();
-                let (w, h) = snap_size(r.right - r.left, r.bottom - r.top, s);
-                let (x, y) = if SNAP.with(|v| v.get()) { snap_pos(r.left, r.top, s) } else { (r.left, r.top) };
-                self.glide_to(RECT { left: x, top: y, right: x + w, bottom: y + h });
+                let to = settle_tile(r, s, SNAP.with(|v| v.get()));
+                self.glide_to(to);
             } else if let Some(f) = self.on_moved.borrow().clone() {
                 f(r);
             }

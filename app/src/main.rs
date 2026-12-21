@@ -1077,20 +1077,22 @@ pub(crate) fn set_opt(key: &str, v: i32) {
             plat::set_tile_named(s.tnames);
             let (w, h) = plat::tile_size(c, rows, sc);
             t.set_named(s.tnames);
-            t.window().set_size(PhysicalSize::new(w as u32, h as u32));
+            let to = plat::settle_tile(RECT { left: r.left, top: r.top, right: r.left + w, bottom: r.top + h }, sc, s.snap);
+            t.window().set_position(PhysicalPosition::new(to.left, to.top));
+            t.window().set_size(PhysicalSize::new((to.right - to.left) as u32, (to.bottom - to.top) as u32));
             let mut cfg = model::load_cfg(d);
-            cfg.tile = Some([r.left, r.top, w, h]);
+            cfg.tile = Some([to.left, to.top, to.right - to.left, to.bottom - to.top]);
             let _ = model::save_cfg(d, &cfg);
         }
     }
     if snap_now {
-        // grid switched on: every tile onto the grid now
+        // grid switched on: every tile onto the grid now (and back inside the work area)
         for (d, t) in gl.tiles.borrow().iter() {
             let Some(r) = plat::rect_of(t.window()) else { continue };
-            let (x, y) = plat::snap_pos(r.left, r.top, t.window().scale_factor());
-            t.window().set_position(PhysicalPosition::new(x, y));
+            let to = plat::settle_tile(r, t.window().scale_factor(), true);
+            t.window().set_position(PhysicalPosition::new(to.left, to.top));
             let mut cfg = model::load_cfg(d);
-            cfg.tile = Some([x, y, r.right - r.left, r.bottom - r.top]);
+            cfg.tile = Some([to.left, to.top, to.right - to.left, to.bottom - to.top]);
             let _ = model::save_cfg(d, &cfg);
         }
     }
@@ -1104,9 +1106,11 @@ pub(crate) fn set_opt(key: &str, v: i32) {
                 let (c, rows) = plat::tile_cells(r.right - r.left, r.bottom - r.top, t.window().scale_factor());
                 plat::set_zoom(t.window(), z);
                 let (w, h) = plat::tile_size(c, rows, t.window().scale_factor());
-                t.window().set_size(PhysicalSize::new(w as u32, h as u32));
+                let to = plat::settle_tile(RECT { left: r.left, top: r.top, right: r.left + w, bottom: r.top + h }, t.window().scale_factor(), g().set.borrow().snap);
+                t.window().set_position(PhysicalPosition::new(to.left, to.top));
+                t.window().set_size(PhysicalSize::new((to.right - to.left) as u32, (to.bottom - to.top) as u32));
                 let mut cfg = model::load_cfg(d);
-                cfg.tile = Some([r.left, r.top, w, h]);
+                cfg.tile = Some([to.left, to.top, to.right - to.left, to.bottom - to.top]);
                 let _ = model::save_cfg(d, &cfg);
             }
             tiles.iter().map(|(d, _)| d.clone()).collect()
@@ -1249,9 +1253,14 @@ fn add_tile(
         // dev: GF_TILE_AT=x,y puts tiles in a row from that point (free, not snapped)
         (ax + i as i32 * (side_w + 16), ay, side_w, side_h)
     } else if let Some([sx, sy, sw, sh]) = f.cfg.tile {
-        let (w, h) = plat::snap_size(sw, sh, s);
-        // grid off: stays exactly where the user left it
-        let (x, y) = if g().set.borrow().snap { plat::snap_pos(sx, sy, s) } else { (sx, sy) };
+        let to = plat::settle_tile(RECT { left: sx, top: sy, right: sx + sw, bottom: sy + sh }, s, g().set.borrow().snap);
+        let (x, y, w, h) = (to.left, to.top, to.right - to.left, to.bottom - to.top);
+        if [x, y, w, h] != [sx, sy, sw, sh] {
+            // healed on load: old cell size, or a spot snapped partly off-screen
+            let mut cfg = f.cfg.clone();
+            cfg.tile = Some([x, y, w, h]);
+            let _ = model::save_cfg(&dir, &cfg);
+        }
         (x, y, w, h)
     } else {
         let start = match native.get(&dir) {

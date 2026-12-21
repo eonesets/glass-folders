@@ -3,7 +3,7 @@
 # внешний drag-and-drop картинки на PhotoWidget заменяет фото (проверяется смена aspect 1.33 -> 0.75 в widgets.json),
 # не-картинка отклоняется; пустой буфер, фейковый PNG и плохие файлы фото не создают.
 #
-# Command contracts: .pipeline/SPEC.md section 3 (clipimg, pickfile, photocount, chrome photo N, deactivate photo N,
+# Command contracts: src/script_v12.rs (clipimg, pickfile, photocount, chrome photo N, deactivate photo N,
 # extdrop photo N REL, extdrop_deny photo N REL, widgetfile, widgetjson).
 # Window-taking commands (target, shown, fits, inwork, shot, key, click) accept target `photo N`.
 # Layout contract: "+" center (18, 18), popup rows: photo from file (86, 82), photo from clipboard (86, 114) (see add-menu.gfs).

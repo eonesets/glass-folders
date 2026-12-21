@@ -415,8 +415,8 @@ const AUTOSTART_VAL_NAME: PCWSTR = w!("GlassFolders");
 
 /// Registry subkey under HKCU used for autostart. Defaults to Windows' Run key; overridden by `GF_AUTOSTART_KEY` in tests.
 pub fn autostart_key() -> String {
-    match std::env::var("GF_AUTOSTART_KEY") {
-        Ok(k) if !k.trim().is_empty() => k,
+    match crate::dev::env("GF_AUTOSTART_KEY") {
+        Some(k) if !k.trim().is_empty() => k,
         _ => AUTOSTART_RUN_KEY.to_string(),
     }
 }
@@ -458,9 +458,14 @@ pub fn autostart_value_at(key: &str) -> Option<String> {
     (st == ERROR_SUCCESS).then(|| wide_to_string(&heap_buf))
 }
 
-/// True iff `HKCU\<key>` has a non-empty `GlassFolders` REG_SZ value.
+/// True iff `HKCU\<key>` runs this exact exe. A value left over from a previous location (the exe was moved or
+/// unzipped elsewhere) reads as disabled, so the settings switch and tray toggle offer to re-enable it with the
+/// current path instead of claiming "on" while Windows fails to find the old file.
 pub fn autostart_enabled_at(key: &str) -> bool {
-    autostart_value_at(key).is_some_and(|s| !s.is_empty())
+    let Some(val) = autostart_value_at(key) else { return false };
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let want = format!("\"{}\"", exe.display());
+    val.trim().eq_ignore_ascii_case(&want)
 }
 
 /// Enable (`on == true`) or disable (`on == false`) autostart under `HKCU\<key>`. Idempotent.
@@ -677,7 +682,7 @@ fn split_cmd(cmd: &str) -> (&str, &str) {
     }
 }
 
-// ---------- v1.2 photo widget: image picker (contract: .pipeline/SPEC.md Block C) ----------
+// ---------- v1.2 photo widget: image picker ----------
 
 const IMAGE_FILTER: PCWSTR = w!("*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif");
 

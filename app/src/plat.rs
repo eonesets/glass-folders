@@ -36,7 +36,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 thread_local! {
     static PERF: Option<RefCell<std::fs::File>> =
-        std::env::var("GF_PERF").ok().and_then(|p| std::fs::File::create(p).ok()).map(RefCell::new);
+        crate::dev::env("GF_PERF").and_then(|p| std::fs::File::create(p).ok()).map(RefCell::new);
     static T0: Instant = Instant::now();
 }
 

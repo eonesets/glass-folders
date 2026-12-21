@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use windows::core::HSTRING;
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::System::Threading::{CreateMutexW, OpenMutexW, OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE, SYNCHRONIZATION_SYNCHRONIZE};
 
@@ -34,11 +34,16 @@ fn mutex_name() -> HSTRING {
     HSTRING::from(format!("Local\\GlassFolders.Main.{:016x}", h.finish()))
 }
 
-/// App instance marker: held for the whole run (never closed), gone when the process ends.
-pub fn mark_running() {
+/// App instance marker: held for the whole run (the handle is deliberately never closed — HANDLE is Copy and
+/// dropping it closes nothing), gone when the process ends. Returns `false` when another live instance already
+/// holds it; the caller must then exit instead of running a second copy (duplicate tiles, tray icon, hide/restore fights).
+pub fn mark_running() -> bool {
     unsafe {
-        // handle deliberately never closed (HANDLE is Copy: dropping it closes nothing)
-        let _ = CreateMutexW(None, false, &mutex_name());
+        match CreateMutexW(None, false, &mutex_name()) {
+            Ok(_) => GetLastError() != ERROR_ALREADY_EXISTS,
+            // marker creation failed (e.g. name collision in the session): do not lock the user out of the app
+            Err(_) => true,
+        }
     }
 }
 

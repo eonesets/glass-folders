@@ -7,6 +7,14 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $exe = Join-Path $root '..\..\app\target\release\glass-folders.exe' | Resolve-Path
+# Safety: guard.ps1 relies on GF_DESKTOP/GF_OFFSCREEN, which only exist with --features testing.
+# Without the feature the app would touch the real desktop/settings, so refuse to run.
+$exeText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
+if (-not $exeText.Contains('glass-folders-testing-hooks')) {
+    [Console]::Error.WriteLine(("{0} was built without the 'testing' feature. Build it with:`n  cd app; cargo build --release --features testing" -f $exe))
+    exit 2
+}
+$exeText = $null
 $tmp = Join-Path $env:TEMP 'gf-test\guard'
 $fail = 0
 

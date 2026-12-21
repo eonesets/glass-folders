@@ -40,8 +40,14 @@ windows = { version = "0.61", features = [
     "Win32_System_Memory",
 ] }
 
+[features]
+# Enables GF_* developer hooks (headless UI scenario runner, demo desktop, perf log) outside `cargo test`.
+# UI scenarios need: cargo build --release --features testing
+testing = []
+
 [build-dependencies]
 slint-build = "1"
+winresource = "0.1"
 
 [profile.release]
 lto = "thin"

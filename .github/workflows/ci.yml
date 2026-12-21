@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: Build & test (Windows x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app -> target
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets
+
+      - name: Clippy (testing feature)
+        run: cargo clippy --locked --all-targets --features testing
+
+      - name: Rust unit tests
+        run: cargo test --locked --release
+
+      - name: Release build
+        run: cargo build --locked --release
+
+      - name: Upload exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: glass-folders-windows-x64
+          path: app/target/release/glass-folders.exe
+          if-no-files-found: error
+
+      # UI scenarios drive the exe through GF_SCRIPT, which only exists with --features testing.
+      - name: Build with testing hooks
+        run: cargo build --locked --release --features testing
+
+      - name: UI scenario tests (headless)
+        working-directory: .
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/ui/run.ps1
+
+      - name: Upload UI test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-test-results
+          path: tests/ui/out/
+          if-no-files-found: ignore

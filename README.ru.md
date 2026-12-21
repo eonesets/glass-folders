@@ -2,7 +2,7 @@
 
 [English](README.md) · Русский
 
-[![Latest release](https://img.shields.io/github/v/release/eonesets/glass-folders)](../../releases/latest) [![Downloads](https://img.shields.io/github/downloads/eonesets/glass-folders/total)](../../releases)
+[![Latest release](https://img.shields.io/github/v/release/eonesets/glass-folders)](https://github.com/eonesets/glass-folders/releases/latest) [![Downloads](https://img.shields.io/github/downloads/eonesets/glass-folders/total)](https://github.com/eonesets/glass-folders/releases) [![CI](https://github.com/eonesets/glass-folders/actions/workflows/ci.yml/badge.svg)](https://github.com/eonesets/glass-folders/actions/workflows/ci.yml)
 
 Папки как на телефоне, только для рабочего стола Windows.
 Каждая папка на рабочем столе становится стеклянной плиткой с иконками приложений. Нажимаешь на неё, и открывается окно, где ярлыки разложены по группам.
@@ -27,9 +27,11 @@
 
 ![Настройки](docs/media/ru/settings.gif)
 
-**Закрепление.** Папку можно оставить открытой на рабочем столе, как виджет.
+**Закрепление.** Папку можно оставить открытой на рабочем столе, как виджет. Закреплённая папка сворачивается в тонкую рамку и раскрывается, когда на неё наводишь курсор.
 
 ![Закрепление](docs/media/ru/pin.gif)
+
+**Заметки и фото.** Закрепляй на рабочем столе заметки в Markdown (таблицы, списки задач, ссылки, формулы TeX, панель форматирования) и фотографии. Создать их можно кнопкой `+` в любой папке или через меню в трее.
 
 **Правая кнопка на ярлыке** (в папке или на плитке): переименовать, сменить значок, удалить ярлык или удалить всю программу. Для удаления программы запускается её собственный деинсталлятор, перед этим приложение спрашивает подтверждение.
 
@@ -52,12 +54,13 @@
 
 ## Установка
 
-1. Скачай `glass-folders.zip` из [Releases](../../releases/latest) и распакуй.
+1. Скачай `glass-folders.zip` из [Releases](https://github.com/eonesets/glass-folders/releases/latest) и распакуй. К каждому релизу прилагается `glass-folders.zip.sha256`, если хочешь проверить загрузку.
 2. Запусти `glass-folders.exe`.
 3. Чтобы выйти, нажми правой кнопкой по иконке в трее → **Выход**, или открой любую папку → шестерёнка → **Закрыть программу**.
 
 Нужна Windows 11 с включёнными эффектами прозрачности (Параметры → Персонализация → Цвета).
 Интерфейс на русском и английском (берётся из языка Windows, меняется в настройках). Exe не подписан, поэтому при первом запуске Windows SmartScreen может попросить подтверждение.
+Что изменилось в каждой версии — в [CHANGELOG.md](CHANGELOG.md).
 
 ## Лёгкое
 
@@ -66,12 +69,25 @@
 
 ## Сборка
 
+Что нужно: Windows 11 x64, [Rust](https://rustup.rs/) (stable, `rust-toolchain.toml` добавляет `rustfmt` и `clippy`)
+и Visual Studio Build Tools с рабочей нагрузкой **«Разработка классических приложений на C++»**.
+
 ```
 cd app
-cargo build --release
+cargo build --release   # -> app/target/release/glass-folders.exe
+cargo test --release    # юнит-тесты на Rust
 ```
 
-Exe появится в `app/target/release/`.
+UI-сценарии без окон (можно запускать, пока работаешь за компьютером; фича `testing` включает тестовые хуки `GF_*`):
+
+```
+cd app
+cargo build --release --features testing
+cd ..
+powershell -File tests/ui/run.ps1
+```
+
+Карта кода, правила и процесс релиза — в [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Лицензия
 

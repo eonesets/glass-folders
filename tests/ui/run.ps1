@@ -1,8 +1,8 @@
-﻿# Кратко: запускает UI-сценарии без настоящей мыши. Делает временный «рабочий стол» и свои настройки,
+# Кратко: запускает UI-сценарии без настоящей мыши. Делает временный «рабочий стол» и свои настройки,
 # прогоняет каждый scenarios/*.gfs через glass-folders.exe (GF_SCRIPT), печатает PASS/FAIL. Картинки в tests/ui/out/<сценарий>/.
 #
 # Usage: powershell -File tests/ui/run.ps1 [name ...]   (no names = all scenarios)
-# Needs: app/target/release/glass-folders.exe (cargo build --release in app/), or env GF_EXE = other build.
+# Needs: app/target/release/glass-folders.exe (cargo build --release --features testing in app/), or env GF_EXE = other build.
 # Safe while the user works: windows invisible + click-through, no focus steal, real cursor never touched,
 # demo desktop in %TEMP% (real Desktop and real settings untouched), autostart in a test registry key.
 # Scenario lines '#fixture big' (+ folder Big, 60 items), '#fixture extdrop' (+ loose desktop files),
@@ -16,6 +16,15 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $exe = if ($env:GF_EXE) { Resolve-Path $env:GF_EXE } else { Join-Path $root '..\..\app\target\release\glass-folders.exe' | Resolve-Path }
 $outAll = Join-Path $root 'out'
+
+# Safety: the exe must be built with --features testing. Otherwise GF_SCRIPT is ignored and the app would
+# open on the user's REAL desktop and hide real folder icons instead of running headless against a demo desktop.
+$exeText = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe))
+if (-not $exeText.Contains('glass-folders-testing-hooks')) {
+    [Console]::Error.WriteLine(("{0} was built without the 'testing' feature. Build it with:`n  cd app; cargo build --release --features testing" -f $exe))
+    exit 2
+}
+$exeText = $null
 $scen = Get-ChildItem (Join-Path $root 'scenarios') -Filter *.gfs | Where-Object { -not $Names -or $Names -contains $_.BaseName }
 
 # Physical work area (same coordinates as win::work_area() in DPI-aware glass-folders.exe).

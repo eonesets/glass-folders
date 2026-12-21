@@ -1,6 +1,6 @@
 // Кратко: виджеты рабочего стола v1.2 (заметки, фото) — данные и хранение в widgets.json, без UI.
 //
-// Contract: .pipeline/SPEC.md Block A. Tests: widgets_tests.rs.
+// Tests: widgets_tests.rs.
 // All fns take `base` (prod = app_data_dir() = %APPDATA%/glass-folders) so tests use temp dirs.
 // Rect format everywhere: [x, y, w, h] physical px (same as folder tile cfg).
 // UI wiring (main.rs) comes later -> most items are unused by the binary for now.

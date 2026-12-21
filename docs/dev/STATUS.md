@@ -87,7 +87,7 @@ Progress: 99%
   - Dropped shortcut glides from cursor into its slot; hover / press fades; dragged tile goes over neighbours;
     tile "+N" on a soft squircle.
   - Verified: screen recordings 120 fps (ffmpeg ddagrab) of 11 scenarios on a demo desktop, frame analysis.
-  - Gemini (Antigravity, Neon) motion/UI review: docs/review-2026-11-23-gemini.md. RAM private ~12.6 MB (icon cache).
+  - Gemini (Antigravity, Neon) motion/UI review: docs/dev/review-2026-11-23-gemini.md. RAM private ~12.6 MB (icon cache).
 
 - Headless UI tests (2026-11-23): env GF_SCRIPT=scenario runs the app with invisible click-through windows,
   events go straight to Slint (virtual cursor, real mouse untouched), shots/frames from the DIB to PNG, exit 0/1.

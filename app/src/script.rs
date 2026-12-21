@@ -692,9 +692,9 @@ fn step(run: Rc<RefCell<Run>>) {
 
 /// Start the scenario after the app is set up. Bad script / output dir -> exit 1 at once.
 pub fn start(script: &Path, desktop: PathBuf) {
-    let out = std::env::var("GF_OUT")
+    let out = crate::dev::env("GF_OUT")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| script.parent().unwrap_or(Path::new(".")).join("out"));
+        .unwrap_or_else(|| script.parent().unwrap_or(Path::new(".")).join("out"));
     let _ = std::fs::create_dir_all(&out);
     let mut run = Run {
         cmds: Vec::new(),
@@ -717,7 +717,7 @@ pub fn start(script: &Path, desktop: PathBuf) {
         }
     }
     let run = Rc::new(RefCell::new(run));
-    let secs = std::env::var("GF_TIMEOUT").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
+    let secs = crate::dev::env("GF_TIMEOUT").and_then(|s| s.parse().ok()).unwrap_or(60);
     let r2 = run.clone();
     slint::Timer::single_shot(Duration::from_secs(secs), move || {
         let mut r = r2.borrow_mut();

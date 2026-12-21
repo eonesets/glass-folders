@@ -2,7 +2,7 @@
 // текстовый буфер обмена Windows, колесо мыши, ресайз окна виджета за уголок. Вынесено из plat.rs (он > 1500 строк).
 //
 // Child module of plat (`#[path] mod plat_widgets` + `pub use plat_widgets::*`): sees plat's private items
-// (GfWindow, Drag, find, ALL). Contract: .pipeline/SPEC.md Blocks B/C/E.
+// (GfWindow, Drag, find, ALL).
 // THREAD-SAFETY: every test hook here is thread_local! (like plat::OFFSCREEN) -> parallel cargo tests never race.
 // UI wiring (main.rs / script.rs) comes later -> some items are unused by the binary for now.
 #![allow(dead_code)]

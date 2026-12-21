@@ -4,7 +4,7 @@
 # Свернуть/развернуть, Удалить X) и фото (Закрепить -> проверка widgets.json, Свернуть/развернуть, Удалить X);
 # удаление крестиком X чистит виджеты и их файлы (.md / media/*.png) на диске.
 #
-# Command contracts: .pipeline/SPEC.md section 3 (notecount, photocount, notetext, noteedit N on|off, chrome, collapsed,
+# Command contracts: src/script_v12.rs (notecount, photocount, notetext, noteedit N on|off, chrome, collapsed,
 # rectsaved, widgetjson, shown, fits, inwork, deactivate, widgetfile).
 # Seeded sizes (#fixture v12-seed scales physical rects by system DPI so logical sizes are exact at any DPI):
 #   NoteWidget `note-seed` (index 0, collapsed: false, color: null) and `note-collapsed` (index 1, collapsed: true, color: "#10893e"):

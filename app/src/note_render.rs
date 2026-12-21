@@ -1,5 +1,5 @@
 // Кратко: рисует заметку v1.2 (Markdown + таблицы + формулы) в картинку RGBA (HiDPI) и карту кликов (чекбоксы, ссылки).
-// Contract: .pipeline/SPEC.md Block D (note_render.rs). Tests: note_render_tests.rs.
+// Tests: note_render_tests.rs.
 #![allow(dead_code)]
 
 use crate::markdown::{self, Align, Cell, MdBlock, MdSpan, Style};

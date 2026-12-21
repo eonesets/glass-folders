@@ -3,7 +3,7 @@
 # только безопасный URL (в тестах — запись, браузер не запускается); потеря фокуса выходит из редактирования;
 # прокрутка колесом мыши (wheel) на длинной заметке (18 пунктов списка > 220px) докручивает до чекбокса ниже экрана.
 #
-# Command contracts: .pipeline/SPEC.md section 3 (target note N, deactivate, chrome, notecount, notetext, noteedit N on|off,
+# Command contracts: src/script_v12.rs (target note N, deactivate, chrome, notecount, notetext, noteedit N on|off,
 # clickhit, wheel TARGET DELTA, lasturl, widgetfile).
 # Window-taking commands (target, shown, fits, inwork, shot, key, type, click) accept target `note N`.
 # Layout contract: "+" center (18, 18), popup row 1 "Заметка" center (86, 50) (see add-menu.gfs).

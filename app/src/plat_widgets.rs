@@ -201,9 +201,9 @@ pub(super) fn close_quits_app(kind: Kind) -> bool {
     matches!(kind, Kind::Tile | Kind::Hint)
 }
 
-/// Toolbar shows like a hint: topmost, never activated.
+/// Toolbar and sidebar show like a hint: topmost, never activated.
 pub(super) fn shows_topmost_noactivate(kind: Kind) -> bool {
-    matches!(kind, Kind::Hint | Kind::Toolbar)
+    matches!(kind, Kind::Hint | Kind::Toolbar | Kind::Sidebar)
 }
 
 // ---------- mouse wheel ----------

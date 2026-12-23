@@ -14,7 +14,7 @@
 #   quit button moves to y = top + 832; settings-h = 930px (48 + 832 + 34 + 16).
 # NoteToolbar layout contract: 328x40 logical px, 10 buttons 32x32 in a row at x = 4 + 32*k, y = 4
 #   (k: B I S H • ☑ </> 🔗 ⊞ ∑) -> B center (20, 20).
-# Note layout: "+" (18, 18) -> row 1 (86, 50) (see add-menu.gfs); default new NoteWidget size is 280x220 logical px
+# Note layout: the "+" popup was removed; `addwidget note` creates a fresh NoteWidget; default size is 280x220 logical px
 #   (min 200x160; 18x18 bottom-right resize grip active ONLY when chrome_open == true); (100, 100) = empty note body.
 #settings {"lang":0}
 open Work
@@ -37,9 +37,7 @@ notetoolbar on
 page 0
 wait 300
 # new note, enter edit mode -> toolbar pops up inside work_area
-click 18 18
-wait 150
-click 86 50
+addwidget note
 wait 400
 notecount 1
 target note 0

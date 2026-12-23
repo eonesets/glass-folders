@@ -23,6 +23,9 @@ mod math;
 mod note_render;
 mod widgets;
 mod widgets_ui;
+mod sidebar;
+mod sidebar_ui;
+#[cfg(test)] mod sidebar_tests;
 #[cfg(test)] mod widgets_tests;
 #[cfg(test)] mod chrome_tests;
 #[cfg(test)] mod photo_tests;
@@ -64,7 +67,9 @@ enum Target {
 struct App {
     folder: Option<model::Folder>,
     ids: Vec<PathBuf>,    // slot id -> file
-    id_group: Vec<usize>, // slot id -> group index
+    id_group: Vec<usize>, // slot id -> real group index
+    /// plate index -> real group indices (1 group = own plate; several = merged untitled plate)
+    plates: Vec<Vec<usize>>,
     // panel layout: base = as rendered, prev = shown now (while dragging), ghost = new-group plate
     base: Vec<GRect>,
     prev: Vec<GRect>,
@@ -72,6 +77,8 @@ struct App {
     target: Target,
     out: Option<Out>, // dragged shortcut is outside the window, over this target
     grab: Option<(f32, f32)>, // group move: cursor offset from group corner
+    resizing: bool,           // group resized from the panel's bottom-left corner (tight preview)
+    grip_rect: Option<(i32, i32)>, // resize drag: panel window (right, top) at drag start (physical px)
     lift: [f32; 4],           // moved / resized group as drawn under the cursor (grid px)
     groups: Option<Rc<VecModel<GroupData>>>,
     // open / close animation of the panel: openness 0 (= tile) .. 1 (= panel), and its two ends
@@ -132,6 +139,14 @@ impl App {
     }
     fn tile_rect(&self, dir: &Path) -> Option<RECT> {
         g().tiles.borrow().iter().find(|(d, _)| d == dir).and_then(|(_, t)| plat::rect_of(t.window()))
+    }
+    /// Content offset under the plate header: 30px for a titled plate (when shown), 0 otherwise.
+    fn plate_head(&self, r: &GRect) -> f32 {
+        if r.head != 0 {
+            self.head()
+        } else {
+            0.0
+        }
     }
 }
 
@@ -258,6 +273,7 @@ fn main() -> Result<(), slint::PlatformError> {
         g().panels.borrow_mut().push((p, a));
     }
     widgets_ui::init();
+    sidebar_ui::init();
 
     // Dev helper: glass-folders.exe --open GAMES
     let args: Vec<String> = std::env::args().collect();
@@ -400,7 +416,18 @@ fn make_panel() -> Result<(Panel, Shared), slint::PlatformError> {
             }
         });
     }
-    panel.on_set_opt(move |key, v| set_opt(key.as_str(), v));
+    {
+        let (a, p) = (app.clone(), panel.as_weak());
+        panel.on_set_opt(move |key, v| {
+            if key.as_str() == "plates" {
+                if let Some(p) = p.upgrade() {
+                    set_plates(&p, &a, v);
+                }
+            } else {
+                set_opt(key.as_str(), v);
+            }
+        });
+    }
     {
         let p = panel.as_weak();
         panel.on_page_changed(move |pg| {
@@ -486,22 +513,50 @@ fn make_panel() -> Result<(Panel, Shared), slint::PlatformError> {
     }
     {
         let (a, p) = (app.clone(), panel.as_weak());
-        panel.on_group_drag(move |idx, x, y, resize| {
+        panel.on_group_drag(move |idx, x, y, mode| {
             if let Some(p) = p.upgrade() {
                 let (pad, top) = widgets_ui::panel_offsets(&p);
-                let (x, y) = plat::cursor_logical(p.window()).map_or((x, y), |(cx, cy)| (cx - pad, cy - top));
-                group_drag(&mut a.borrow_mut(), idx as usize, x, y, resize);
+                let (x, y) = if mode == 1 {
+                    // bottom-left corner resize: the window itself slides left/right, so read the
+                    // pointer in screen coords (window-relative x would shift as the window moves)
+                    plat::cursor_screen_logical(p.window()).unwrap_or((x, y))
+                } else {
+                    plat::cursor_logical(p.window()).map_or((x, y), |(cx, cy)| (cx - pad, cy - top))
+                };
+                if mode == 1 {
+                    let mut st = a.borrow_mut();
+                    if st.grip_rect.is_none() {
+                        st.grip_rect = plat::rect_of(p.window()).map(|r| (r.right, r.top));
+                        p.set_grow_anim(false);
+                    }
+                }
+                group_drag(&mut a.borrow_mut(), idx as usize, x, y, mode);
                 show_preview(&p, &a.borrow(), true);
+                if mode == 1 {
+                    let anchor = a.borrow().grip_rect;
+                    if let Some((right, top)) = anchor {
+                        // keep the window's right edge where it was: the box's left edge (and the
+                        // corner grip) follow the pointer; growing left / down, shrinking right / up
+                        let (w, h) = panel_size(&p);
+                        let s = p.window().scale_factor();
+                        let left = (right - w).max(win::work_area().left + (8.0 * s) as i32);
+                        p.window().set_size(PhysicalSize::new(w as u32, h as u32));
+                        p.window().set_position(PhysicalPosition::new(left, top));
+                    }
+                }
             }
         });
     }
     {
         let (a, p) = (app.clone(), panel.as_weak());
-        panel.on_group_drop(move |idx, _, _, resize| {
+        panel.on_group_drop(move |idx, _, _, mode| {
             let (a, p) = (a.clone(), p.clone());
             slint::Timer::single_shot(Duration::ZERO, move || {
                 if let Some(p) = p.upgrade() {
-                    drop_group(&p, &a, idx as usize, resize);
+                    drop_group(&p, &a, idx as usize, mode != 0);
+                    if mode != 0 {
+                        p.set_grow_anim(true);
+                    }
                 }
             });
         });
@@ -513,7 +568,11 @@ fn make_panel() -> Result<(Panel, Shared), slint::PlatformError> {
                 set_hot(None);
                 fly_at(None);
                 a.borrow_mut().out = None;
+                let resizing = a.borrow().resizing;
                 reset_preview(&mut a.borrow_mut());
+                if resizing {
+                    p.set_grow_anim(true);
+                }
                 show_preview(&p, &a.borrow(), false);
                 // a shortcut was let go outside: back to its slot
                 let back = if p.get_land_on() { a.borrow().ids.get(p.get_land_id().max(0) as usize).cloned() } else { None };
@@ -579,12 +638,21 @@ fn icon_scale(win: &slint::Window) -> f32 {
 }
 
 /// Panel window size (physical px) = same formula as Panel width/height in app.slint.
+/// The settings page is capped to its monitor's work area (minus the 8px fit margin); taller content
+/// scrolls inside the panel (Panel.settings-max-h).
 pub(crate) fn panel_size(panel: &Panel) -> (i32, i32) {
     let s = panel.window().scale_factor();
     let (pad, top) = widgets_ui::panel_offsets(panel);
     let w = ((panel.get_grid_w() + 2.0 * pad).max(panel.get_min_w()) * s).round() as i32;
     let h_log = if panel.get_page() == 1 {
-        (panel.get_grid_h() + top + pad).max(panel.get_settings_h())
+        let full = (panel.get_grid_h() + top + pad).max(panel.get_settings_h());
+        let pos = panel.window().position();
+        let full_px = (full * s).round() as i32;
+        let wa = win::work_area_for_rect(RECT { left: pos.x, top: pos.y, right: pos.x + w, bottom: pos.y + full_px });
+        let m = (8.0 * s) as i32;
+        let max_log = (((wa.bottom - wa.top) - 2 * m).max(1) as f32 / s).floor().max(top + pad);
+        panel.set_settings_max_h(max_log);
+        full.min(max_log)
     } else {
         panel.get_grid_h() + top + pad
     };
@@ -593,7 +661,6 @@ pub(crate) fn panel_size(panel: &Panel) -> (i32, i32) {
 }
 
 fn on_page_changed(panel: &Panel, page: i32) {
-    panel.set_add_open(false);
     if page == 1 {
         panel.set_chrome_open(true);
         panel.set_autostart(shell::autostart_enabled());
@@ -870,20 +937,27 @@ fn item_menu(o: Owner, path: PathBuf, root: PathBuf) {
     hide_hint();
     let Some(hwnd) = o.hwnd() else { return };
     let en = g().set.borrow().en();
-    let t = |ru: &str, e: &str| if en { e.to_string() } else { ru.to_string() };
+    let t = |fa: &str, e: &str| if en { e.to_string() } else { fa.to_string() };
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let un = shell::uninstaller(&path);
     let un_text = match &un {
         Some(u) if en => format!("Uninstall {}…", u.name),
-        Some(u) => format!("Удалить программу {}…", u.name),
-        None => t("Удалить программу…", "Uninstall program…"),
+        Some(u) => format!("حذف برنامه {}…", u.name),
+        None => t("حذف برنامه…", "Uninstall program…"),
+    };
+    let pin_now = sidebar::is_pinned(&g().set.borrow().sidebar_pins, &path);
+    let pin_text = if pin_now {
+        t("حذف از نوار کناری", "Remove from sidebar")
+    } else {
+        t("پین به نوار کناری", "Pin to sidebar")
     };
     let items = vec![
-        (1, t("Открыть", "Open"), true),
-        (2, t("Переименовать", "Rename"), true),
-        (3, t("Сменить значок…", "Change icon…"), ext == "lnk" || ext == "url"),
+        (1, t("باز کردن", "Open"), true),
+        (2, t("تغییر نام", "Rename"), true),
+        (3, t("تغییر آیکون…", "Change icon…"), ext == "lnk" || ext == "url"),
         (0, String::new(), true),
-        (4, t("Удалить ярлык", "Delete shortcut"), true),
+        (6, pin_text, true),
+        (4, t("حذف میان‌بر", "Delete shortcut"), true),
         (5, un_text, true),
     ];
     g().modal.set(true);
@@ -912,6 +986,10 @@ fn item_menu(o: Owner, path: PathBuf, root: PathBuf) {
                 o.refresh(&root);
             }
         }
+        6 => {
+            sidebar_ui::toggle_shortcut_pin(&path);
+            o.refresh(&root);
+        }
         4 => {
             if shell::recycle(&path) {
                 model::rekey_item(&root, &key, None);
@@ -923,7 +1001,10 @@ fn item_menu(o: Owner, path: PathBuf, root: PathBuf) {
                 let (title, text) = if en {
                     ("Uninstall program".to_string(), format!("Uninstall {}?\nIts own uninstaller will start.", u.name))
                 } else {
-                    ("Удаление программы".to_string(), format!("Удалить программу {}?\nЗапустится её собственный деинсталлятор.", u.name))
+                    (
+                        "حذف برنامه".to_string(),
+                        format!("برنامهٔ {} حذف شود؟\nحذف‌کنندهٔ خود آن اجرا می‌شود.", u.name),
+                    )
                 };
                 if shell::confirm(hwnd, &title, &text) {
                     shell::run_uninstall(&u);
@@ -999,9 +1080,6 @@ fn tray_menu(hwnd: windows::Win32::Foundation::HWND) {
     let auto = shell::autostart_enabled();
     let items = win::tray_menu_items(en, auto);
     match win::popup_menu_checked(hwnd, &items, g().dark.get()) {
-        10 => widgets_ui::create_note_at(None),
-        11 => widgets_ui::create_photo_from_picker(hwnd, None),
-        12 => widgets_ui::create_photo_from_clipboard(None),
         1 => set_opt("autostart", if auto { 0 } else { 1 }),
         2 => sync_desktop(&win::desktop_dir()),
         3 => quit_app(),
@@ -1022,10 +1100,19 @@ fn push_settings(panel: &Panel, set: &model::Settings) {
     panel.set_isize(set.isize);
     panel.set_en(set.en());
     panel.set_note_toolbar(set.note_toolbar);
+    panel.set_sidebar_pos(set.sidebar_pos.clamp(0, 2));
+    panel.set_sidebar_floating(set.sidebar_floating);
+    panel.set_sidebar_icons(set.sidebar_icons);
 }
 
 /// One setting changed in the settings page (any folder window): applies to all windows + tiles.
 pub(crate) fn set_opt(key: &str, v: i32) {
+    if key == "plates" {
+        for (p, a) in all_panels() {
+            set_plates(&p, &a, v);
+        }
+        return;
+    }
     if key == "autostart" {
         let _ = shell::set_autostart(v != 0);
         let on = shell::autostart_enabled();
@@ -1051,6 +1138,9 @@ pub(crate) fn set_opt(key: &str, v: i32) {
             "isize" => (s.isize, rezoom) = (v.clamp(0, 2), v.clamp(0, 2) != s.isize),
             "lang" => s.lang = v.clamp(0, 1),
             "note_toolbar" => s.note_toolbar = on,
+            "sidebar_pos" => s.sidebar_pos = v.clamp(0, 2),
+            "sidebar_floating" => s.sidebar_floating = on,
+            "sidebar_icons" => s.sidebar_icons = on,
             _ => return,
         }
         model::save_settings(&s);
@@ -1064,6 +1154,7 @@ pub(crate) fn set_opt(key: &str, v: i32) {
         push_settings(p, &s);
     }
     widgets_ui::on_settings_changed(&s);
+    sidebar_ui::on_settings_changed(&s);
     for (_, t) in gl.tiles.borrow().iter() {
         reblur(t, gl.dark.get(), s.glass);
     }
@@ -1145,6 +1236,26 @@ pub(crate) fn set_opt(key: &str, v: i32) {
             }
         }
     }
+}
+
+/// Per-folder setting: number of group plates shown (1..=4), saved in the folder's .glassfolder.json.
+fn set_plates(panel: &Panel, app: &Shared, v: i32) {
+    let v = v.clamp(1, 4) as u32;
+    let Some(root) = app.borrow().folder.as_ref().map(|f| f.dir.clone()) else { return };
+    let mut cfg = model::load_cfg(&root);
+    cfg.plates = Some(v);
+    if let Err(e) = model::save_cfg(&root, &cfg) {
+        eprintln!("glass-folders: save config in {}: {e}", root.display());
+    }
+    {
+        let mut st = app.borrow_mut();
+        st.unfolded = None;
+        if let Some(f) = st.folder.as_mut() {
+            f.cfg.plates = Some(v);
+        }
+    }
+    render(panel, app);
+    fit_panel(panel);
 }
 
 /// Desktop tiles: one per folder on Desktop. Place: saved rect; else where the folder icon stands
@@ -1329,7 +1440,7 @@ fn free_spot(start: (i32, i32), w: i32, h: i32, taken: &[RECT], s: f32) -> (i32,
 fn tile_icons(t: &Tile, f: &model::Folder) -> Vec<PathBuf> {
     let all = f.top_items();
     t.set_total(all.len() as i32);
-    let cand: Vec<PathBuf> = all.into_iter().take(24).collect();
+    let cand: Vec<PathBuf> = all.into_iter().take(36).collect();
     let (items, done) = set_tile_icons(t, &cand);
     let mut wait = g().tile_wait.borrow_mut();
     if done {
@@ -1378,6 +1489,7 @@ fn icons_ready() {
             g().tile_wait.borrow_mut().remove(&dir);
         }
     }
+    sidebar_ui::refresh_icons();
 }
 
 /// Put freshly loaded icons into the panel's slots, in place (no relayout).
@@ -1402,7 +1514,7 @@ fn patch_icons(panel: &Panel, app: &Shared) {
 }
 
 /// Re-read one folder from disk and redraw its desktop tile (launch counts changed).
-fn refresh_tile(dir: &Path) {
+pub(crate) fn refresh_tile(dir: &Path) {
     let f = model::scan(dir);
     let items = g().tiles.borrow().iter().find(|(d, _)| d == dir).map(|(_, t)| tile_icons(t, &f));
     if let Some(items) = items {
@@ -1486,8 +1598,10 @@ fn panel_drop_dir(panel: &Panel, app: &Shared, x: f32, y: f32) -> Option<(PathBu
     let (gx, gy) = (x - pad, y - top);
     match st.base.iter().position(|r| hit(r, gx, gy, 0.0)) {
         Some(i) => {
-            let g = f.groups.get(i)?;
-            Some((g.dir.clone(), i as i32, g.items.len() as i32))
+            let members = st.plates.get(i)?;
+            let g = f.groups.get(*members.first()?)?;
+            let n: i32 = members.iter().map(|&gi| f.groups[gi].items.len() as i32).sum();
+            Some((g.dir.clone(), i as i32, n))
         }
         None => Some((f.dir.clone(), -2, 0)),
     }
@@ -1642,6 +1756,7 @@ fn sync_with(desktop: &Path, touched: Option<&[PathBuf]>) {
             refresh_folder(d);
         }
     }
+    sidebar_ui::refresh_apps();
 }
 
 /// Tile of a folder that is gone: its windows fold away, the tile and everything about it is dropped.
@@ -1747,6 +1862,8 @@ fn reset_preview(st: &mut App) {
     st.ghost = None;
     st.target = Target::None;
     st.grab = None;
+    st.resizing = false;
+    st.grip_rect = None;
 }
 
 /// Dragged shortcut at grid point (x, y): pick target group + place, or a new-group plate
@@ -1770,9 +1887,13 @@ fn item_drag(st: &mut App, id: i32, x: f32, y: f32, inside: bool) {
         let r = st.prev[i];
         let [rx, ry, _, _] = r.px();
         let Some(f) = st.folder.as_ref() else { return };
+        let members = st.plates.get(i).cloned().unwrap_or_default();
         let col = ((x - rx) / PITCH).floor().clamp(0.0, (r.w - 1) as f32) as usize;
-        let row = ((y - ry - st.head()) / PITCH).floor().max(0.0) as usize;
-        let n = f.groups[i].items.len() - usize::from(i == src); // items besides the dragged one
+        let head = st.plate_head(&r);
+        let row = ((y - ry - head) / PITCH).floor().max(0.0) as usize;
+        // items of this plate besides the dragged one (it comes from this plate only if its group is a member)
+        let total: usize = members.iter().map(|&gi| f.groups[gi].items.len()).sum();
+        let n = total - usize::from(members.contains(&src));
         let cap = (r.w * r.rows()) as usize;
         let k = (row * r.w as usize + col).min(n).min(cap.saturating_sub(1));
         st.ghost = None; // groups stay as shown: what you see is where you drop
@@ -1795,19 +1916,39 @@ fn item_drag(st: &mut App, id: i32, x: f32, y: f32, inside: bool) {
 }
 
 /// Group header / grip dragged to grid point (x, y): move or resize it; others make room.
-fn group_drag(st: &mut App, idx: usize, x: f32, y: f32, resize: bool) {
+/// mode: 0 = move (window coords); 1 = resize from the panel's bottom-left corner grip: dragging
+/// left / down grows, right / up shrinks (whole slots, screen coords); clamped to show >= 3 shortcuts.
+fn group_drag(st: &mut App, idx: usize, x: f32, y: f32, mode: i32) {
     let Some(mut r) = st.base.get(idx).copied() else { return };
     let [rx, ry, rw, rh] = r.px();
-    if resize {
-        let w = ((x - rx + GAP) / PITCH).round().max(1.0) as i32;
-        let rows = ((y - ry - model::header_px() + GAP) / PITCH).round().max(1.0) as i32;
-        r = GRect::slots(w, rows, r.x, r.y);
-        // plate follows the cursor, not smaller than one slot
-        st.lift = [rx, ry, (x - rx).max(model::CELL), (y - ry).max(model::CELL + model::header_px() - GAP)];
+    let head_px = r.head as f32 * model::ROW;
+    st.resizing = mode != 0;
+    if mode != 0 {
+        let n_items: usize = st
+            .plates
+            .get(idx)
+            .zip(st.folder.as_ref())
+            .map(|(m, f)| m.iter().map(|&gi| f.groups[gi].items.len()).sum())
+            .unwrap_or(0);
+        let cap = n_items.max(1) as i32;
+        let (ox, oy) = *st.grab.get_or_insert((x, y));
+        // no larger than the items need (saved size would be clamped to that after the drop anyway)
+        let mut w = (r.w as f32 - (x - ox) / model::PITCH).round().clamp(1.0, cap as f32) as i32;
+        let mut rows = (r.rows() as f32 + (y - oy) / model::PITCH).round().max(1.0) as i32;
+        w = w.min(cap);
+        rows = rows.min(((cap + w - 1) / w).max(1));
+        let (w, rows) = model::grow_to_min(w, rows, n_items);
+        r = GRect::slots_h(w, rows, r.x, r.y, r.head);
+        st.lift = [
+            rx,
+            ry,
+            w as f32 * model::PITCH - model::GAP,
+            rows as f32 * model::PITCH - model::GAP + head_px,
+        ];
     } else {
         let (ox, oy) = *st.grab.get_or_insert((x - rx, y - ry));
-        r.x = ((x - ox) / PITCH).round().max(0.0) as i32;
-        r.y = ((y - oy) / ROW).round().max(0.0) as i32;
+        r.x = ((x - ox) / model::PITCH).round().max(0.0) as i32;
+        r.y = ((y - oy) / model::ROW).round().max(0.0) as i32;
         st.lift = [(x - ox).max(0.0), (y - oy).max(0.0), rw, rh];
     }
     let mut all = st.base.clone();
@@ -1854,17 +1995,25 @@ fn show_preview(panel: &Panel, st: &App, dragging: bool) {
     if all.is_empty() {
         all.push(GRect::slots(1, 1, 0, 0));
     }
-    let (w, h) = if dragging { model::grid_px(&all, 1, 3) } else { model::grid_px(&st.base, 0, 0) };
+    let (w, h) = if st.resizing {
+        // tight: the corner grip stays on the resized box (no drop-room padding while resizing)
+        model::grid_px(&st.prev, 0, 0)
+    } else if dragging {
+        model::grid_px(&all, 1, 3)
+    } else {
+        model::grid_px(&st.base, 0, 0)
+    };
     panel.set_grid_w(w);
     panel.set_grid_h(h);
 }
 
 // ---------- panel drag: drop ----------
 
-/// Save shown group places (prev) into cfg, by group name.
-fn keep_places(cfg: &mut model::Config, f: &model::Folder, prev: &[GRect]) {
-    for (g, r) in f.groups.iter().zip(prev) {
-        let c = cfg.groups.entry(g.name.clone()).or_default();
+/// Save shown plate places (prev) into cfg under each plate's first group name.
+fn keep_places(cfg: &mut model::Config, f: &model::Folder, plates: &[Vec<usize>], prev: &[GRect]) {
+    for (members, r) in plates.iter().zip(prev) {
+        let Some(&first) = members.first() else { continue };
+        let c = cfg.groups.entry(f.groups[first].name.clone()).or_default();
         (c.x, c.y) = (Some(r.x), Some(r.y));
     }
 }
@@ -1873,9 +2022,23 @@ fn names(items: &[PathBuf]) -> Vec<String> {
     items.iter().filter_map(|p| model::file_name(p)).collect()
 }
 
-/// Drop dragged shortcut: reorder in its group, move file into another group (real fs move),
-/// or create a new group folder where the plate is. Any fs error: logged, item stays.
+/// Destination (real group index, local insert index) inside a plate for a drop at display index k.
+fn pick_drop_group(f: &model::Folder, members: &[usize], k: usize) -> (usize, usize) {
+    let mut acc = 0usize;
+    for (n, &gi) in members.iter().enumerate() {
+        let len = f.groups[gi].items.len();
+        if n + 1 == members.len() || k < acc + len {
+            return (gi, k.saturating_sub(acc).min(len));
+        }
+        acc += len;
+    }
+    let gi = *members.last().unwrap();
+    (gi, f.groups[gi].items.len())
+}
+
 /// Drop a dragged shortcut. Returns the file where it ended up (for the landing glide), None = gone.
+/// On a merged plate the drop position picks the real group; dropping within the same plate only
+/// reorders inside the dragged item's own group (clamped to its segment, never moves the file).
 fn drop_item(panel: &Panel, app: &Shared, id: i32) -> Option<PathBuf> {
     let (root, created, landed) = {
         let mut st = app.borrow_mut();
@@ -1893,19 +2056,28 @@ fn drop_item(panel: &Panel, app: &Shared, id: i32) -> Option<PathBuf> {
         let mut created = None;
         let mut landed = src.clone();
         match target {
-            Target::Group(t, k) if t == sg => {
-                let mut order = names(&f.groups[t].items);
+            Target::Group(t, k) if st.plates.get(t).is_some_and(|m| m.contains(&sg)) => {
+                // same plate: reorder inside the source group's own segment (clamped)
+                let members = &st.plates[t];
+                let start: usize = members.iter().take_while(|&&gi| gi != sg).map(|&gi| f.groups[gi].items.len()).sum();
+                let remain = f.groups[sg].items.len().saturating_sub(1);
+                let local = k.clamp(start, start + remain) - start;
+                let mut order = names(&f.groups[sg].items);
                 order.retain(|n| *n != src_name);
-                order.insert(k.min(order.len()), src_name);
-                cfg.groups.entry(f.groups[t].name.clone()).or_default().items = order;
-                keep_places(&mut cfg, f, &st.prev);
+                order.insert(local.min(order.len()), src_name);
+                cfg.groups.entry(f.groups[sg].name.clone()).or_default().items = order;
+                keep_places(&mut cfg, f, &st.plates, &st.prev);
             }
             _ => {
                 let src_dir = f.groups[sg].dir.clone();
-                let (dst, k, new_name) = match target {
-                    Target::Group(t, k) => (f.groups[t].dir.clone(), k, None),
+                let (dst, k, dst_group, new_name) = match target {
+                    Target::Group(t, k) => {
+                        let Some(members) = st.plates.get(t) else { return None };
+                        let (gi, local) = pick_drop_group(f, members, k);
+                        (f.groups[gi].dir.clone(), local, Some(gi), None)
+                    }
                     _ => match model::create_group(&root, g().set.borrow().en()) {
-                        Ok(n) => (root.join(&n), 0, Some(n)),
+                        Ok(n) => (root.join(&n), 0, None, Some(n)),
                         Err(e) => {
                             eprintln!("glass-folders: create group in {}: {e}", root.display());
                             return None;
@@ -1923,12 +2095,12 @@ fn drop_item(panel: &Panel, app: &Shared, id: i32) -> Option<PathBuf> {
                     }
                 };
                 landed = moved.clone();
-                keep_places(&mut cfg, f, &st.prev);
+                keep_places(&mut cfg, f, &st.plates, &st.prev);
                 // target order: new name at drop place
-                if let Target::Group(t, _) = target {
-                    let mut order = names(&f.groups[t].items);
+                if let Some(gi) = dst_group {
+                    let mut order = names(&f.groups[gi].items);
                     order.insert(k.min(order.len()), model::file_name(&moved).unwrap_or_default());
-                    cfg.groups.entry(f.groups[t].name.clone()).or_default().items = order;
+                    cfg.groups.entry(f.groups[gi].name.clone()).or_default().items = order;
                 }
                 // source order: without it
                 let sname = f.groups[sg].name.clone();
@@ -1954,7 +2126,14 @@ fn drop_item(panel: &Panel, app: &Shared, id: i32) -> Option<PathBuf> {
     };
     rescan(panel, app, &root);
     if let Some(n) = created {
-        let idx = app.borrow().folder.as_ref().and_then(|f| f.groups.iter().position(|g| g.name == n));
+        // inline rename only on a single-group plate (merged plates have no title)
+        let idx = {
+            let st = app.borrow();
+            st.folder.as_ref().and_then(|f| {
+                let gi = f.groups.iter().position(|g| g.name == n)?;
+                st.plates.iter().position(|m| m.len() == 1 && m[0] == gi)
+            })
+        };
         if let Some(i) = idx {
             panel.set_rename_idx(i as i32);
         }
@@ -1971,12 +2150,16 @@ fn land(panel: &Panel, app: &Shared, path: Option<PathBuf>) {
         let f = st.folder.as_ref()?;
         let id = st.ids.iter().position(|p| *p == path)?;
         let gi = *st.id_group.get(id)?;
-        let items = &f.groups.get(gi)?.items;
-        let r = *st.base.get(gi)?;
-        let mut k = items.iter().position(|p| *p == path)? as i32;
+        let local_k = f.groups.get(gi)?.items.iter().position(|p| *p == path)?;
+        let pi = st.plates.iter().position(|m| m.contains(&gi))?;
+        let members = &st.plates[pi];
+        let total: i32 = members.iter().map(|&g| f.groups[g].items.len() as i32).sum();
+        let mut k: i32 = members.iter().take_while(|&&g| g != gi).map(|&g| f.groups[g].items.len()).sum::<usize>() as i32
+            + local_k as i32;
+        let r = *st.base.get(pi)?;
         let cap = r.w * r.rows();
         let mut hide = id as i32;
-        if st.unfolded != Some(gi) && items.len() as i32 > cap && k >= cap - 1 {
+        if st.unfolded != Some(pi) && total > cap && k >= cap - 1 {
             k = cap - 1; // behind "+N": fly into that slot, it stays as is
             hide = -1;
         }
@@ -1984,7 +2167,7 @@ fn land(panel: &Panel, app: &Shared, path: Option<PathBuf>) {
         let (pad, top) = widgets_ui::panel_offsets(panel);
         let icon_top = if g().set.borrow().labels { 6.0 } else { 14.0 };
         let x = pad + gx + (k % r.w) as f32 * PITCH + 38.0;
-        let y = top + gy + st.head() + (k / r.w) as f32 * PITCH + icon_top + 24.0;
+        let y = top + gy + st.plate_head(&r) + (k / r.w) as f32 * PITCH + icon_top + 24.0;
         Some((hide, x, y))
     });
     let Some((hide, x, y)) = spot else {
@@ -2011,10 +2194,12 @@ fn drop_group(panel: &Panel, app: &Shared, idx: usize, resize: bool) {
         let st = app.borrow();
         let Some(f) = st.folder.as_ref() else { return };
         let mut cfg = model::load_cfg(&f.dir);
-        keep_places(&mut cfg, f, &st.prev);
-        if let (true, Some(g), Some(r)) = (resize, f.groups.get(idx), st.prev.get(idx)) {
-            let c = cfg.groups.entry(g.name.clone()).or_default();
-            (c.w, c.h) = (Some(r.w as u32), Some(r.rows() as u32));
+        keep_places(&mut cfg, f, &st.plates, &st.prev);
+        if let (true, Some(members), Some(r)) = (resize, st.plates.get(idx), st.prev.get(idx)) {
+            if let Some(&first) = members.first() {
+                let c = cfg.groups.entry(f.groups[first].name.clone()).or_default();
+                (c.w, c.h) = (Some(r.w as u32), Some(r.rows() as u32));
+            }
         }
         if let Err(e) = model::save_cfg(&f.dir, &cfg) {
             eprintln!("glass-folders: save config in {}: {e}", f.dir.display());
@@ -2077,9 +2262,12 @@ fn set_color(panel: &Panel, app: &Shared, idx: i32, hx: Option<String>) {
         let Some(f) = st.folder.as_mut() else { return };
         if idx < 0 {
             f.cfg.color = hx;
-        } else if let Some(g) = f.groups.get(idx as usize) {
-            let name = g.name.clone();
-            f.cfg.groups.entry(name).or_default().color = hx;
+        } else {
+            // plate index -> its first (or only) group's color key
+            let first = st.plates.get(idx as usize).and_then(|m| m.first()).copied();
+            if let Some(name) = first.and_then(|gi| f.groups.get(gi)).map(|g| g.name.clone()) {
+                f.cfg.groups.entry(name).or_default().color = hx;
+            }
         }
         // merge into fresh cfg: tile rect may have changed since open
         let mut cfg = model::load_cfg(&f.dir);
@@ -2113,7 +2301,6 @@ fn open_folder(panel: &Panel, app: &Shared, dir: &Path) {
     panel.set_page(0);
     panel.set_pinned(false);
     panel.set_chrome_open(true);
-    panel.set_add_open(false);
     panel.set_autostart(shell::autostart_enabled());
     render(panel, app);
     plat::perf(|| format!("open: +render {:.1}ms", t0.elapsed().as_secs_f64() * 1000.0));
@@ -2246,7 +2433,6 @@ fn finish_close(panel: &Panel, app: &Shared) {
     plat::end_zoom_view(panel.window(), None);
     panel.set_page(0);
     panel.set_chrome_open(true);
-    panel.set_add_open(false);
     panel.set_groups(ModelRc::default());
     panel.set_rename_idx(-1);
     panel.set_drop_target(-2);
@@ -2255,6 +2441,7 @@ fn finish_close(panel: &Panel, app: &Shared) {
     st.folder = None;
     st.ids.clear();
     st.id_group.clear();
+    st.plates.clear();
     st.base.clear();
     st.groups = None;
     st.unfolded = None;
@@ -2278,52 +2465,70 @@ fn render(panel: &Panel, app: &Shared) {
     let st = &mut *st;
     let Some(f) = st.folder.as_ref() else { return };
     let gravity = g().set.borrow().gravity;
-    let mut rects = model::layout(f, gravity);
-    // unfolded group: only while it really overflows
-    let unfolded = st.unfolded.filter(|&i| f.groups.get(i).is_some_and(|g| (g.items.len() as i32) > rects[i].w * rects[i].rows()));
+    let plates = model::plates(f);
+    let mut rects = model::layout_plates(f, &plates, gravity);
+    let plate_len = |m: &[usize]| -> usize { m.iter().map(|&gi| f.groups[gi].items.len()).sum() };
+    // unfolded plate: only while it really overflows
+    let unfolded = st
+        .unfolded
+        .filter(|&i| plates.get(i).is_some_and(|m| plate_len(m) as i32 > rects[i].w * rects[i].rows()));
     st.unfolded = unfolded;
     if let Some(i) = unfolded {
         // all items + fold slot; wider if it would get very tall
-        let n = f.groups[i].items.len() as i32 + 1;
+        let n = plate_len(&plates[i]) as i32 + 1;
         let w = rects[i].w.max((n + 5) / 6);
-        rects[i] = GRect::slots(w, (n + w - 1) / w, rects[i].x, rects[i].y);
+        rects[i] = GRect::slots_h(w, (n + w - 1) / w, rects[i].x, rects[i].y, rects[i].head);
         model::resolve(&mut rects, Some(i));
         model::settle(&mut rects, gravity);
     }
     let icon_px = px(48.0, icon_scale(panel.window()));
+    let show_head = {
+        let s = g().set.borrow();
+        s.names || s.dots
+    };
     st.ids.clear();
     st.id_group.clear();
     let mut missing = Vec::new();
     let mut groups = Vec::new();
-    for (gi, (g, r)) in f.groups.iter().zip(&rects).enumerate() {
+    for (pi, members) in plates.iter().enumerate() {
+        let r = &rects[pi];
         let mut slots = Vec::new();
-        for (k, path) in g.items.iter().enumerate() {
-            let id = st.ids.len() as i32;
-            st.ids.push(path.clone());
-            st.id_group.push(gi);
-            // not loaded yet: empty now (Slot fades it in), patched by patch_icons when it lands
-            let icon = icons::get(path, icon_px).unwrap_or_else(|| {
-                missing.push(path.clone());
-                Image::default()
-            });
-            slots.push(SlotData { name: model::name_of(path).into(), icon, id, k: k as i32 });
+        for &gi in members {
+            for path in &f.groups[gi].items {
+                let id = st.ids.len() as i32;
+                st.ids.push(path.clone());
+                st.id_group.push(gi);
+                // not loaded yet: empty now (Slot fades it in), patched by patch_icons when it lands
+                let icon = icons::get(path, icon_px).unwrap_or_else(|| {
+                    missing.push(path.clone());
+                    Image::default()
+                });
+                let k = slots.len() as i32;
+                slots.push(SlotData { name: model::name_of(path).into(), icon, id, k });
+            }
         }
-        let (tint, colored) = model::tint(&f.group_tint(gi));
+        let first = members.first().copied().unwrap_or(0);
+        let (tint, colored) = model::tint(&f.group_tint(first));
         let [x, y, w, h] = r.px();
+        let titled = members.len() == 1;
+        let head = if r.head != 0 && show_head { HEAD } else { 0.0 };
+        let n = slots.len() as i32;
         groups.push(GroupData {
-            name: g.name.clone().into(),
+            name: if titled { f.groups[first].name.clone().into() } else { "".into() },
             tint,
             colored,
-            fixed: g.dir == f.dir,
-            idx: gi as i32,
+            fixed: !titled || f.groups[first].dir == f.dir,
+            titled,
+            idx: pi as i32,
             x,
             y,
             w,
             h,
+            head,
             cols: r.w,
             rows: r.rows(),
-            n: g.items.len() as i32,
-            open: unfolded == Some(gi),
+            n,
+            open: unfolded == Some(pi),
             items: ModelRc::new(VecModel::from(slots)),
         });
     }
@@ -2332,7 +2537,12 @@ fn render(panel: &Panel, app: &Shared) {
     let (c, on) = model::tint(&f.tint());
     panel.set_folder_tint(c);
     panel.set_folder_colored(on);
+    panel.set_plates(f.cfg.plates.unwrap_or(4).clamp(1, 4) as i32);
+    st.plates = plates;
     st.base = rects;
+    panel.set_left_idx(
+        model::left_grip(&st.base).filter(|&i| unfolded != Some(i)).map_or(-1, |i| i as i32),
+    );
     reset_preview(st);
     let (gw, gh) = model::grid_px(&st.base, 0, 0);
     panel.set_grid_w(gw);

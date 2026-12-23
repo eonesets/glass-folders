@@ -334,16 +334,6 @@ pub fn aspect_resize(orig_w: i32, orig_h: i32, dx: i32, dy: i32, aspect: f32, mi
     (w.round().max(1.0) as i32, h as i32)
 }
 
-/// "+" menu: 1 Note, 2 Photo from file…, 3 Photo from clipboard (RU / EN).
-pub fn widget_menu_items(en: bool) -> Vec<(u32, String)> {
-    let t = |ru: &str, e: &str| if en { e.to_string() } else { ru.to_string() };
-    vec![
-        (1, t("Заметка", "Note")),
-        (2, t("Фото из файла…", "Photo from file…")),
-        (3, t("Фото из буфера", "Photo from clipboard")),
-    ]
-}
-
 /// Pure twin of MonitorFromRect(DEFAULTTONEAREST): work area with the biggest overlap with `rect` [x, y, w, h],
 /// else the one nearest to its center; `fallback` when no monitors.
 pub fn pick_monitor_work_area(rect: [i32; 4], monitors: &[RECT], fallback: RECT) -> RECT {

@@ -13,6 +13,6 @@
 
 - [ ] `CHANGELOG.md` updated under Unreleased (for user-visible changes)
 - [ ] `CLAUDE.md` updated if files or key functions changed
-- [ ] New user-visible strings exist in both English and Russian
+- [ ] New user-visible strings exist in both English and Persian
 - [ ] No data leaves the machine, no new network calls
 - [ ] Screenshots/GIFs attached for visual changes

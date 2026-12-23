@@ -6,9 +6,52 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+- Pinned folders: while the header is collapsed, clicking empty space inside a group box (the colored plate
+  background, including its header) now opens the header/options just like clicking the gray frame around the
+  plates; clicking a shortcut still launches it directly.
+- Folder resize is one L mark on the panel's outer bottom-left corner (the per-plate bottom-right grip was
+  removed). Dragging it left/down grows the box toward the left/down and right/up shrinks it in whole slots
+  (the panel's right edge stays put, so the box's left edge and the L follow the pointer; snapping back to the
+  2x2 minimum). Resizing no longer adds drop-room padding to the panel, and the L is hidden while a plate is
+  unfolded so it can no longer resize in reverse there.
+- Default box grid is now 3×3: a group with more than 9 shortcuts shows 8 shortcuts and a "+N / بیشتر" cell
+  in the 9th slot (matching the phone-folder look) instead of growing wider. Small groups still hug their items,
+  and a saved custom size is kept.
+- UI language: Persian replaces Russian (English · فارسی in Settings, follows the Windows display language;
+  `lang` 0 = Persian, 1 = English). The loose-items group is now shown as «سایر» (was «Разное»).
+
+### Added
+- Group boxes control: Settings → «تعداد کادرها» / "Number of boxes" picks 1–4 boxes per folder (saved in its
+  `.glassfolder.json`). Fewer boxes than groups merges groups into contiguous plates balanced by item count; merged
+  plates have no title/dot and show all their shortcuts in one grid (1 box = everything in a single box).
+- Desktop tile overflow: when a folder has more shortcuts than the tile's cells, the last cell now shows the next
+  four shortcuts as a 2x2 mini grid of small icons (like a phone folder) instead of a `+N` label. The mini grid is
+  a preview only: clicking it (or any empty tile space) opens the folder instead of launching a mini shortcut.
+  Tiles now keep up to 36 icons ready (was 24) so big tiles also get the mini grid.
+- Desktop sidebar: an always-present sidebar docked to the Left, Top or Right edge of the desktop (Settings → Sidebar).
+  Collapsed it shows the three pinned app icons (explicit pins first, then the most-launched shortcuts; right-click an
+  app for Open / Pin to sidebar / Remove from sidebar; pin or unpin any shortcut from its context menu), or a thin strip
+  when icons are turned off. Hovering expands it after a short delay and leaving folds it back; clicking toggles it.
+  Optional Floating mode lets you drag the collapsed pill anywhere on the desktop (its position is remembered).
+
+### Removed
+- Widget creation options: the `+` button and its Note / Photo from file… / Photo from clipboard menu are gone
+  from folder panels, and the tray menu no longer offers New note / Add photo… / Photo from clipboard.
+  Existing desktop notes and photos still open, render and can be edited, moved, resized or deleted as before.
+
 ### Fixed
+- One-box folders no longer collapse to a tiny "+N"-only box or leave an empty left column: a single box is
+  always anchored at the panel corner (stale saved coordinates from an earlier multi-box layout are ignored),
+  and a folded box always shows at least 3 shortcuts (smaller sizes snap back to the 2?2 minimum, e.g. 3
+  shortcuts + "+N"). Unfolding keeps the box at the corner and widens it in place.
+- Open/close folder animation stutter: zoom frames keep using the cached render instead of being
+  re-rendered (and invalidated) every frame by Slint's hover/reveal animations; hidden windows no longer keep the
+  event loop at 60 Hz; the per-frame bilinear scale is SSE2-accelerated (scalar fallback on other CPUs).
 - Tiles can no longer settle half off-screen: after a drag/resize (or when loading an old saved position) the tile
   is kept fully inside its monitor's work area, stepping back one grid cell if snap would push it past the edge.
+- Settings panel no longer runs off small screens: its height is capped to the monitor's work area and the settings
+  content scrolls with the mouse wheel instead of being clipped (the scroll position resets to the top on reopen).
 
 ## [1.2.0] - 2026-12-22
 

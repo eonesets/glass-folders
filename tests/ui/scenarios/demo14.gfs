@@ -1,0 +1,47 @@
+# One-box folder (plates 1) whose first group has a stale 1x1 save at x1 (user bug report):
+# folded box must show at least 3 shortcuts (2x2: 3 + "+11"), anchored at the panel corner.
+# One resize grip (L) on the panel's outer bottom-left corner; none inside the box.
+#fixture demo14
+#settings {"lang":0,"gravity":0}
+open Demo
+wait 600
+shown panel
+shot folded
+inwork panel
+# hover the panel's bottom-left corner (2x2 panel = 192x224 logical; grip 0..18, 206..224)
+move 9 215
+wait 200
+shot folded_hover
+# "+11" sits in the last folded cell (col 1, row 1): (16+84+38, 48+84+38)
+click 138 170
+wait 700
+shot unfolded
+# unfolded 3x5 at x=0 (no empty left column); last cell folds it back: col 2, row 4
+click 222 422
+wait 700
+shot folded_again
+# corner grip: dragging LEFT one slot grows the box to the LEFT (the window's right edge stays put,
+# so the grip follows the pointer); 2 steps = exactly one slot: 2x2 -> 3x2 (5 apps + "+9")
+drag 9 215 -75 215 2
+wait 500
+shot resized_left
+inwork panel
+# dragging RIGHT one slot shrinks it back: 3x2 -> 2x2
+drag 9 215 107 215 3
+wait 500
+shot resized_back
+inwork panel
+# dragging RIGHT again cannot go below the 2x2 minimum (>= 3 shortcuts)
+drag 9 215 107 215 3
+wait 500
+shot resized_min
+# grow left+down one slot each: 2x2 -> 3x3 (8 apps + "+6")
+drag 9 215 -75 299 2
+wait 500
+shot resized_big
+inwork panel
+# shrink right+up back: 3x3 -> 2x2 (grip follows the pointer: right and up)
+drag 9 299 107 215 3
+wait 500
+shot resized_back2
+inwork panel

@@ -1,0 +1,11 @@
+# Regression: the "+" widget creation button/menu is gone from folder panels.
+# The header shows the folder dot/name and the gear/pin/close buttons; no "+" circle and
+# no Note / Photo from file / Photo from clipboard menu. No widgets are created.
+#fixture big
+#settings {"lang":0,"gravity":0}
+open Work
+wait 500
+shown panel
+notecount 0
+photocount 0
+shot header_no_plus

@@ -1,0 +1,25 @@
+# Overflow tile: a folder with more shortcuts than cells shows the next 4 as a 2x2 mini grid in the last cell (no "+N").
+# Big = 60 shortcuts: 2x2 tile -> big g1item01..03, mini g1item04..07 (indices 3..6).
+# The mini grid is a preview only: clicking it opens the folder, it never launches the mini shortcuts.
+#fixture big
+shown tile Big
+target tile Big
+wait 2000
+shot tile
+# hovering a mini icon shows no name hint (not an interactive cell)
+move 68 58
+wait 600
+hidden hint
+# click right on the 4th mini icon (index 6 = g1item07): opens the folder panel, launches nothing
+click 88 78
+wait 400
+shown panel
+lastlaunch none
+close
+wait 500
+hidden panel
+# empty space in the last cell also opens the folder
+click 104 52
+wait 400
+shown panel
+lastlaunch none

@@ -116,7 +116,7 @@ export component PhotoWidget inherits Window {
             y: 0;
             width: parent.width - 44px;
             height: parent.height;
-            text: en ? "Photo" : "Фото";
+            text: en ? "Photo" : "عکس";
             font-size: 12px;
             font-weight: 600;
             color: fg;
@@ -464,7 +464,7 @@ export component NoteWidget inherits Window {
                 x: 0;
                 y: 0;
                 width: ed-flick.width;
-                text: en ? "Write Markdown…" : "Напишите заметку…";
+                text: en ? "Write Markdown…" : "یادداشت بنویسید…";
                 font-size: 13px;
                 font-italic: true;
                 color: dark ? #ffffff55 : #00000055;
@@ -685,72 +685,6 @@ export component NoteToolbar inherits Window {
         bt := TouchArea {
             mouse-cursor: pointer;
             clicked => { root.format(i); }
-        }
-    }
-}
-
-export component PlusBtn inherits Rectangle {
-    in property <bool> dark;
-    in property <bool> open;
-    callback clicked;
-    width: 24px;
-    height: 24px;
-    border-radius: 12px;
-    background: ta.pressed || open ? (dark ? #ffffff28 : #0000001c)
-        : ta.has-hover ? (dark ? #ffffff18 : #00000010)
-        : (dark ? #ffffff10 : #0000000a);
-    border-width: 1px;
-    border-color: dark ? #ffffff26 : #00000018;
-    Text {
-        text: "+";
-        font-size: 16px;
-        font-weight: 500;
-        color: dark ? #ffffff : #1b1b1b;
-    }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-export component AddMenu inherits Rectangle {
-    in property <bool> dark;
-    in property <bool> en;
-    callback pick(string);
-    width: 160px;
-    height: 96px;
-    border-radius: 8px;
-    background: dark ? #2c2c2c : #fbfbfb;
-    border-width: 1px;
-    border-color: #80808040;
-    drop-shadow-blur: 14px;
-    drop-shadow-color: #00000050;
-    property <color> fg: dark ? #ffffff : #1b1b1b;
-    TouchArea {}
-    for row[i] in [
-        { id: "note", label: en ? "Note" : "Заметка" },
-        { id: "photo_file", label: en ? "Photo from file…" : "Фото из файла…" },
-        { id: "photo_clip", label: en ? "Photo from clipboard" : "Фото из буфера" },
-    ]: Rectangle {
-        x: 0;
-        y: i * 32px;
-        width: parent.width;
-        height: 32px;
-        border-radius: 6px;
-        background: rta.pressed ? (dark ? #ffffff20 : #00000018) : rta.has-hover ? (dark ? #ffffff12 : #0000000c) : transparent;
-        Text {
-            x: 12px;
-            width: parent.width - 24px;
-            height: parent.height;
-            text: row.label;
-            font-size: 13px;
-            color: fg;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        rta := TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.pick(row.id); }
         }
     }
 }

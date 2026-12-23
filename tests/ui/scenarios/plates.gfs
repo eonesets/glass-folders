@@ -1,0 +1,72 @@
+# Group boxes: per-folder 1..4 plates (settings page, real click writes .glassfolder.json).
+# Work = Docs (alpha, beta), Tools (gamma), loose (notes): 3 groups, default -> 3 titled plates.
+# Settings page (width 372): "Number of boxes" Seg is in the "Folder subgroups" card at
+# y = top(48) + 240 + 172 = 460 (h 28); 4 items, seg-w 37, first item center (48, 474).
+# Launching a shortcut folds the (unpinned) panel back, so every click is followed by a fresh open.
+#settings {"lang":0}
+open Work
+wait 500
+shown panel
+shot plates_3
+# titled plate (header 30px): Docs slot 0 icon center = (16+14+24, 48+30+6+24) = (54, 108)
+click 54 108
+wait 300
+lastlaunch alpha
+open Work
+wait 500
+shown panel
+page 1
+wait 450
+fits panel
+inwork panel
+shot settings_plates
+# 1 box: all 4 items merged into one untitled plate (2x2 slots, no header):
+# plate at (pad 16, top 48), icon centers (54,78) (138,78) (54,162) (138,162)
+click 48 474
+wait 300
+page 0
+wait 350
+shown panel
+shot plates_1
+click 54 78
+wait 300
+lastlaunch alpha
+open Work
+wait 500
+shown panel
+click 138 78
+wait 300
+lastlaunch beta
+open Work
+wait 500
+shown panel
+click 54 162
+wait 300
+lastlaunch gamma
+open Work
+wait 500
+shown panel
+click 138 162
+wait 300
+lastlaunch notes
+# persisted per folder: close and reopen -> still one merged plate
+open Work
+wait 500
+shown panel
+click 138 78
+wait 300
+lastlaunch beta
+# 2 boxes: Docs own titled plate + merged Tools/loose plate
+open Work
+wait 500
+shown panel
+opt plates 2
+wait 400
+shot plates_2
+# 4 boxes -> one per group (3 here), titled plates again
+opt plates 4
+wait 400
+shot plates_4
+click 54 108
+wait 300
+lastlaunch alpha

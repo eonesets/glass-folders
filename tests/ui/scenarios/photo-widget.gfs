@@ -1,4 +1,4 @@
-# Кратко: фото из файла и буфера через «+» -> при удалении исходного файла копия в виджете остаётся живой;
+# Кратко: фото из файла и буфера (тестовый хук addwidget photo_file|photo_clip) -> при удалении исходного файла копия в виджете остаётся живой;
 # в покое только фото в тонкой рамке (шапка скрыта); клик по фото раскрывает шапку; потеря фокуса и Esc снова прячут шапку;
 # внешний drag-and-drop картинки на PhotoWidget заменяет фото (проверяется смена aspect 1.33 -> 0.75 в widgets.json),
 # не-картинка отклоняется; пустой буфер, фейковый PNG и плохие файлы фото не создают.
@@ -6,7 +6,7 @@
 # Command contracts: src/script_v12.rs (clipimg, pickfile, photocount, chrome photo N, deactivate photo N,
 # extdrop photo N REL, extdrop_deny photo N REL, widgetfile, widgetjson).
 # Window-taking commands (target, shown, fits, inwork, shot, key, click) accept target `photo N`.
-# Layout contract: "+" center (18, 18), popup rows: photo from file (86, 82), photo from clipboard (86, 114) (see add-menu.gfs).
+# Layout contract: the "+" popup was removed; `addwidget photo_file` / `addwidget photo_clip` create fresh PhotoWidgets (test hook).
 # Fixture v12-img generates valid opaque Work/pic.png (160x120, aspect 1.333) and Work/pic2.png (120x160, aspect 0.75).
 # New photo window is >= 120x90 logical px (photo_fit_rect min 120); with the header hidden
 # (40, 60) lies on the picture itself (not the resize corner, which exists only while the header is open).
@@ -16,16 +16,12 @@ open Work
 wait 500
 shown panel
 # empty test clipboard -> nothing created
-click 18 18
-wait 150
-click 86 114
+addwidget photo_clip
 wait 400
 photocount 0
 # valid file pick (Work/pic.png, 160x120 = 4:3) -> creates photo 0 and copies it into widgets/media/
 pickfile Work/pic.png
-click 18 18
-wait 150
-click 86 82
+addwidget photo_file
 wait 400
 photocount 1
 widgetjson photo:0 aspect 1.33
@@ -81,28 +77,20 @@ shown photo 0
 target panel
 touch Work/fake.png
 pickfile Work/fake.png
-click 18 18
-wait 150
-click 86 82
+addwidget photo_file
 wait 400
 photocount 1
 pickfile Work/Docs/alpha.bat
-click 18 18
-wait 150
-click 86 82
+addwidget photo_file
 wait 400
 photocount 1
 pickfile Work/missing.jpg
-click 18 18
-wait 150
-click 86 82
+addwidget photo_file
 wait 400
 photocount 1
 # clipboard photo (landscape 320x240 = 4:3) in the offscreen clipboard slot (user's clipboard is never touched)
 clipimg 320 240
-click 18 18
-wait 150
-click 86 114
+addwidget photo_clip
 wait 400
 photocount 2
 widgetjson photo:1 aspect 1.33
@@ -115,9 +103,7 @@ inwork photo 1
 # second clipboard photo (portrait 120x300 = 0.40)
 target panel
 clipimg 120 300
-click 18 18
-wait 150
-click 86 114
+addwidget photo_clip
 wait 400
 photocount 3
 widgetjson photo:2 aspect 0.40

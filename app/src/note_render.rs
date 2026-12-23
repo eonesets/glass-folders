@@ -852,7 +852,7 @@ pub fn render_note(md: &str, logical_w: f32, scale: f32, dark: bool, en: bool) -
     let content_w = (lw - 2.0 * PAD_X).max(16.0);
 
     let end_y = if doc.blocks.is_empty() {
-        let hint = if en { "Click to write…" } else { "Нажмите, чтобы написать…" };
+        let hint = if en { "Click to write…" } else { "برای نوشتن کلیک کنید…" };
         page.ops.push(DrawOp::Text {
             x: PAD_X,
             y: PAD_Y,

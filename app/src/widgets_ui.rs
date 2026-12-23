@@ -129,19 +129,8 @@ pub(crate) fn panel_offsets(panel: &Panel) -> (f32, f32) {
     if vis { (16.0, 48.0) } else { (10.0, 10.0) }
 }
 
-/// Wire v1.2 callbacks on `Panel` ("+" widget creation, pinned header wake/collapse).
+/// Wire v1.2 callbacks on `Panel` (pinned header wake/collapse).
 pub(crate) fn wire_panel_v12(panel: &Panel, app: &Shared) {
-    let pw = panel.as_weak();
-    panel.on_create_widget(move |kind| {
-        let (pw, kind) = (pw.clone(), kind.to_string());
-        slint::Timer::single_shot(Duration::ZERO, move || {
-            let (owner, near) = pw
-                .upgrade()
-                .map(|p| (plat::hwnd_of(p.window()), plat::rect_of(p.window())))
-                .unwrap_or((None, None));
-            handle_create_widget(&kind, owner, near);
-        });
-    });
     let (a, pw) = (app.clone(), panel.as_weak());
     panel.on_wake_chrome(move || {
         if let Some(p) = pw.upgrade() {
@@ -170,7 +159,6 @@ pub(crate) fn pin_open(panel: &Panel, app: &Shared, dir: &Path, x: i32, y: i32) 
     panel.set_grow_anim(false);
     panel.set_pinned(true);
     panel.set_chrome_open(false);
-    panel.set_add_open(false);
     crate::render(panel, app);
     let (w, h) = crate::panel_size(panel);
     panel.window().set_size(PhysicalSize::new(w as u32, h as u32));
@@ -184,13 +172,13 @@ pub(crate) fn pin_open(panel: &Panel, app: &Shared, dir: &Path, x: i32, y: i32) 
     crate::show_tile(dir, false);
 }
 
-/// Focus loss on a folder panel: pinned collapses chrome (unless "+" menu or rename is open); unpinned closes unless `stay`.
+/// Focus loss on a folder panel: pinned collapses chrome (unless a group rename is open); unpinned closes unless `stay`.
 pub(crate) fn on_panel_deactivate(panel: &Panel, app: &Shared, stay: bool) {
     if g().modal.get() {
         return;
     }
     if app.borrow().pinned {
-        if panel.get_add_open() || panel.get_rename_idx() >= 0 {
+        if panel.get_rename_idx() >= 0 {
             return;
         }
         apply_panel_chrome(panel, app, ChromeEvent::Deactivate);
@@ -215,7 +203,6 @@ pub(crate) fn apply_panel_chrome(panel: &Panel, app: &Shared, ev: ChromeEvent) {
     let anchor = plat::rect_of(panel.window()).map(|r| [r.left + px(old_pad, s), r.top + px(old_top, s)]);
 
     panel.set_grow_anim(false);
-    panel.set_add_open(false);
     panel.set_page(new_page);
     panel.set_chrome_open(new_chrome);
 
@@ -306,7 +293,7 @@ pub(crate) fn on_note_toolbar_setting_changed(enabled: bool) {
     }
 }
 
-// ---------- Creation entry points ("+" menu & tray menu) ----------
+// ---------- Test/script creation helpers (the user-facing "+" menu and tray entries were removed) ----------
 
 pub(crate) fn handle_create_widget(kind: &str, owner: Option<HWND>, near: Option<RECT>) {
     match kind {
@@ -1121,12 +1108,12 @@ fn open_photo_menu(id: &str) {
     };
     let Some(hwnd) = plat::hwnd_of(win.window()) else { return };
     let en = g().set.borrow().en();
-    let t = |ru: &str, e: &str| if en { e.to_string() } else { ru.to_string() };
+    let t = |fa: &str, e: &str| if en { e.to_string() } else { fa.to_string() };
     let items = vec![
-        (1, t("Заменить фото из файла…", "Replace photo from file…"), true),
-        (2, t("Вставить из буфера", "Paste from clipboard"), true),
-        (3, t("Открыть файл", "Open file"), true),
-        (4, t("Сбросить пропорции", "Reset aspect ratio"), true),
+        (1, t("تغییر عکس از فایل…", "Replace photo from file…"), true),
+        (2, t("چسباندن از کلیپ‌بورد", "Paste from clipboard"), true),
+        (3, t("باز کردن فایل", "Open file"), true),
+        (4, t("بازنشانی نسبت ابعاد", "Reset aspect ratio"), true),
     ];
     g().modal.set(true);
     let pick = plat::take_menu_pick().unwrap_or_else(|| win::popup_menu(hwnd, &items, g().dark.get()));

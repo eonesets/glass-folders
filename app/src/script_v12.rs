@@ -29,6 +29,14 @@ pub(super) enum CmdV12 {
     Wheel(String, i16),
     WidgetFile(String, bool),
     NoteToolbar(bool),
+    AddWidget(String),
+    SidebarExpanded(bool),
+    SidebarApps(usize),
+    SidebarApp(usize, String),
+    SidebarFloatPos(i32, i32),
+    SidebarOpt(String, i32),
+    SidebarEdge(i32),
+    SidebarFloating(bool),
 }
 
 fn parse_bool_word(s: &str, on: &str, off: &str) -> Result<bool, String> {
@@ -103,6 +111,28 @@ pub(super) fn parse_v12(word: &str, rest: &str) -> Result<Option<CmdV12>, String
             CmdV12::WidgetFile(rel.trim().into(), parse_bool_word(sub, "exists", "missing")?)
         }
         "notetoolbar" => CmdV12::NoteToolbar(parse_bool_word(rest, "on", "off")?),
+        "addwidget" => CmdV12::AddWidget(rest.trim().into()),
+        "sidebarexpanded" => CmdV12::SidebarExpanded(parse_bool_word(rest, "on", "off")?),
+        "sidebarapps" => CmdV12::SidebarApps(parse_usize(Some(rest))?),
+        "sidebarapp" => {
+            let idx = parse_usize(a.next())?;
+            let name = a.next().ok_or("expected: sidebarapp INDEX NAME")?;
+            CmdV12::SidebarApp(idx, name.to_string())
+        }
+        "sidebarfloatpos" => {
+            let x = a.next().ok_or("missing x")?.parse::<i32>().map_err(|e| e.to_string())?;
+            let y = a.next().ok_or("missing y")?.parse::<i32>().map_err(|e| e.to_string())?;
+            CmdV12::SidebarFloatPos(x, y)
+        }
+        "sidebaropt" => {
+            let key = a.next().ok_or("expected: sidebaropt KEY VALUE")?.to_string();
+            let v = a.next().ok_or("expected: sidebaropt KEY VALUE")?.parse::<i32>().map_err(|e| e.to_string())?;
+            CmdV12::SidebarOpt(key, v)
+        }
+        "sidebaredge" => {
+            CmdV12::SidebarEdge(rest.trim().parse::<i32>().map_err(|e| e.to_string())?)
+        }
+        "sidebarfloating" => CmdV12::SidebarFloating(parse_bool_word(rest, "on", "off")?),
         _ => return Ok(None),
     };
     Ok(Some(cmd))
@@ -148,6 +178,7 @@ pub(super) fn with_window_v12<R>(head: &str, tail: &str, f: impl FnOnce(&slint::
                 .map(|w| f(w.window())),
         ),
         "toolbar" => Some(widgets_ui::toolbar_window().map(|t| f(t.window())).ok_or_else(|| "no toolbar".into())),
+        "sidebar" => Some(crate::sidebar_ui::with_window(f).ok_or_else(|| "no sidebar".into())),
         _ => None,
     }
 }
@@ -192,6 +223,46 @@ pub(super) fn exec_v12(
         CmdV12::LastLaunch(want) => check_last_launch(want.as_deref()),
         CmdV12::WidgetFile(rel, want) => check_widget_file(rel, *want),
         CmdV12::NoteToolbar(want) => check_note_toolbar(*want),
+        CmdV12::AddWidget(kind) => {
+            if !matches!(kind.as_str(), "note" | "photo_file" | "photo_clip") {
+                return Err(format!("addwidget: expected note|photo_file|photo_clip, got {kind:?}"));
+            }
+            widgets_ui::handle_create_widget(kind, None, None);
+            Ok(())
+        }
+        CmdV12::SidebarExpanded(want) => {
+            if !crate::sidebar_ui::exists() {
+                return Err("no sidebar".into());
+            }
+            check_eq("sidebar expanded", crate::sidebar_ui::is_expanded(), *want)
+        }
+        CmdV12::SidebarApps(want) => check_eq("sidebar apps", crate::sidebar_ui::app_count(), *want),
+        CmdV12::SidebarApp(idx, name) => {
+            let paths = crate::sidebar_ui::app_paths();
+            let got = paths.get(*idx).map(|p| Path::new(p).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+            check_eq(&format!("sidebar app {idx}"), got.as_deref(), Some(name.as_str()))
+        }
+        CmdV12::SidebarFloatPos(x, y) => {
+            let got = model::load_settings().sidebar_float_pos.ok_or("sidebar_float_pos is not saved")?;
+            if (got[0] - x).abs() > 2 || (got[1] - y).abs() > 2 {
+                return Err(format!("sidebar_float_pos = {got:?}, expected near [{x}, {y}]"));
+            }
+            Ok(())
+        }
+        CmdV12::SidebarOpt(key, want) => {
+            let s = crate::g().set.borrow();
+            let got = match key.as_str() {
+                "sidebar_pos" => s.sidebar_pos,
+                "sidebar_floating" => s.sidebar_floating as i32,
+                "sidebar_icons" => s.sidebar_icons as i32,
+                _ => return Err(format!("sidebaropt: unknown key {key:?}")),
+            };
+            check_eq(&format!("setting {key}"), got, *want)
+        }
+        CmdV12::SidebarEdge(want) => check_eq("sidebar edge", crate::sidebar_ui::edge(), *want),
+        CmdV12::SidebarFloating(want) => {
+            check_eq("sidebar floating", crate::sidebar_ui::is_floating(), *want)
+        }
     }
 }
 

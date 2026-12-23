@@ -21,7 +21,9 @@ pub const PITCH: f32 = CELL + GAP; // one grid step, same inside and between gro
 pub const ROW: f32 = PITCH / 2.0;
 pub const HEAD: f32 = 30.0; // group header (app.slint uses the same)
 
-pub const LOOSE: &str = "Разное";
+pub const LOOSE: &str = "سایر";
+/// Pre-Persian configs keyed the loose (root) group as "Разное".
+const LEGACY_LOOSE: &str = "Разное";
 const CFG: &str = ".glassfolder.json";
 const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
 const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
@@ -39,6 +41,8 @@ pub struct Config {
     pub uses: BTreeMap<String, u32>,
     /// Pinned open on the desktop: panel top-left [x, y] physical px (tile hidden). None = not pinned.
     pub pin: Option<[i32; 2]>,
+    /// Group plates shown in the panel: 1..=4. None = 4 (min with group count).
+    pub plates: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -170,7 +174,7 @@ pub fn scan(dir: &Path) -> Folder {
     if !loose.is_empty() {
         groups.push(Group { name: LOOSE.into(), dir: dir.to_path_buf(), items: loose });
     }
-    // Saved order first, then the rest as scanned (Разное already last).
+    // Saved order first, then the rest as scanned (loose group already last).
     let rank = |g: &Group| cfg.order.iter().position(|n| *n == g.name).unwrap_or(usize::MAX);
     groups.sort_by_key(|g| rank(g));
     // user item order inside each group (stable sort keeps alphabetical for the rest)
@@ -183,10 +187,12 @@ pub fn scan(dir: &Path) -> Folder {
 }
 
 pub fn load_cfg(dir: &Path) -> Config {
-    fs::read_to_string(dir.join(CFG))
+    let mut cfg: Config = fs::read_to_string(dir.join(CFG))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    cfg.migrate_legacy_loose();
+    cfg
 }
 
 /// Write config as hidden file. Existing hidden file: truncate in place
@@ -207,6 +213,15 @@ pub fn save_cfg(dir: &Path, cfg: &Config) -> std::io::Result<()> {
 }
 
 impl Config {
+    /// Old configs saved the loose group under "Разное": keep its place/size/order as `LOOSE`.
+    fn migrate_legacy_loose(&mut self) {
+        for n in self.order.iter_mut().filter(|n| *n == LEGACY_LOOSE) {
+            *n = LOOSE.to_string();
+        }
+        if let Some(c) = self.groups.remove(LEGACY_LOOSE) {
+            self.groups.entry(LOOSE.to_string()).or_insert(c);
+        }
+    }
     /// Group folder renamed on disk: keep its color/size and place in order.
     pub fn rename_group(&mut self, old: &str, new: &str) {
         if let Some(c) = self.groups.remove(old) {
@@ -227,7 +242,7 @@ impl Config {
 
 /// Name of a freshly created group folder, in the UI language.
 pub fn new_group_name(en: bool) -> &'static str {
-    if en { "New group" } else { "Новая группа" }
+    if en { "New group" } else { "گروه جدید" }
 }
 
 /// "name" for n = 1, else "name (n)" + optional extension.
@@ -289,7 +304,7 @@ fn move_unique(src: &Path, dir: &Path, stem: &str, ext: Option<&str>, ok: impl F
     Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "no free name"))
 }
 
-/// Create empty subfolder "New group" / "Новая группа" (or " (2)"...) in `root`. Returns its name.
+/// Create empty subfolder "New group" / "گروه جدید" (or " (2)"...) in `root`. Returns its name.
 pub fn create_group(root: &Path, en: bool) -> std::io::Result<String> {
     for n in 1..1000 {
         let name = numbered(new_group_name(en), None, n);
@@ -306,7 +321,7 @@ pub fn create_group(root: &Path, en: bool) -> std::io::Result<String> {
 }
 
 /// Rename group folder `old` in `root`. Name taken -> " (2)"... Returns final name.
-/// "Разное" is reserved (= root files), never used as folder name.
+/// `LOOSE` (the localized loose-group name) is reserved (= root files), never used as folder name.
 pub fn rename_group(root: &Path, old: &str, new: &str) -> std::io::Result<String> {
     let dst = move_unique(&root.join(old), root, new, None, |n| n != LOOSE)?;
     Ok(name_of(&dst))
@@ -578,11 +593,29 @@ pub struct Settings {
     pub homes: BTreeMap<String, [i32; 2]>,
     /// icon size: 0 small, 1 medium, 2 large = zoom of panels and tiles (ZOOM)
     pub isize: i32,
-    /// UI language: 0 Russian, 1 English. Default: Windows UI language (Russian -> 0, else 1).
+    /// UI language: 0 Persian, 1 English. Default: Windows UI language (Persian -> 0, else 1).
     pub lang: i32,
     /// v1.2: note formatting toolbar pops up while a note is edited. Default on.
     #[serde(default = "default_true")]
     pub note_toolbar: bool,
+    /// Desktop sidebar edge: 0 left, 1 top, 2 right (attached mode).
+    #[serde(default)]
+    pub sidebar_pos: i32,
+    /// Sidebar floats freely on the desktop instead of docking to an edge.
+    #[serde(default)]
+    pub sidebar_floating: bool,
+    /// Collapsed sidebar shows pinned app icons (on) or only a thin strip (off).
+    #[serde(default = "default_true")]
+    pub sidebar_icons: bool,
+    /// Floating sidebar home: top-left [x, y] physical px of the collapsed pill. None = default spot.
+    #[serde(default)]
+    pub sidebar_float_pos: Option<[i32; 2]>,
+    /// Shortcuts explicitly pinned to the sidebar (paths, first existing ones win).
+    #[serde(default)]
+    pub sidebar_pins: Vec<String>,
+    /// Shortcuts removed from the sidebar (never shown, even if most launched).
+    #[serde(default)]
+    pub sidebar_hidden: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -600,14 +633,14 @@ impl Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { labels: true, names: true, dots: true, glass: 1, gravity: 1, snap: true, ptitle: true, tnames: true, homes: BTreeMap::new(), isize: 1, lang: sys_lang(), note_toolbar: true }
+        Settings { labels: true, names: true, dots: true, glass: 1, gravity: 1, snap: true, ptitle: true, tnames: true, homes: BTreeMap::new(), isize: 1, lang: sys_lang(), note_toolbar: true, sidebar_pos: 0, sidebar_floating: false, sidebar_icons: true, sidebar_float_pos: None, sidebar_pins: Vec::new(), sidebar_hidden: Vec::new() }
     }
 }
 
-/// Windows UI language -> 0 Russian, 1 English (anything not Russian).
+/// Windows UI language -> 0 Persian, 1 English (anything not Persian).
 fn sys_lang() -> i32 {
     let id = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
-    if id & 0x3ff == 0x19 { 0 } else { 1 } // 0x19 = LANG_RUSSIAN
+    if id & 0x3ff == 0x29 { 0 } else { 1 } // 0x29 = LANG_PERSIAN
 }
 
 impl Settings {
@@ -745,26 +778,26 @@ pub fn set_header(on: bool) {
     HDR.with(|h| h.set(i32::from(on)));
 }
 
-/// Header height of a group in px (with its bottom padding): ROW or 0.
-pub fn header_px() -> f32 {
-    HDR.with(|h| h.get()) as f32 * ROW
-}
-
-/// Group rect on the panel grid. x, w in columns; y, h in half-rows (h = 2 * slot rows + header).
+/// Group rect on the panel grid. x, w in columns; y, h in half-rows (h = 2 * slot rows + head).
+/// `head` = half-rows of plate header: 1 when the title/dot row is shown, 0 for a merged or plain plate.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct GRect {
     pub x: i32,
     pub y: i32,
     pub w: i32,
     pub h: i32,
+    pub head: i32,
 }
 
 impl GRect {
     pub fn slots(w: i32, rows: i32, x: i32, y: i32) -> GRect {
-        GRect { x, y, w, h: 2 * rows + HDR.with(|h| h.get()) }
+        GRect::slots_h(w, rows, x, y, HDR.with(|h| h.get()))
+    }
+    pub fn slots_h(w: i32, rows: i32, x: i32, y: i32, head: i32) -> GRect {
+        GRect { x, y, w, h: 2 * rows + head, head }
     }
     pub fn rows(&self) -> i32 {
-        (self.h - HDR.with(|h| h.get())) / 2
+        (self.h - self.head) / 2
     }
     pub fn hits(&self, o: &GRect) -> bool {
         self.x < o.x + o.w && o.x < self.x + self.w && self.y < o.y + o.h && o.y < self.y + self.h
@@ -794,8 +827,7 @@ pub fn extent(r: &[GRect]) -> (i32, i32) {
     r.iter().fold((0, 0), |(c, h), g| (c.max(g.x + g.w), h.max(g.y + g.h)))
 }
 
-/// Near-square size that fits n items, width capped.
-/// Auto group size (cols, rows): near-square, at most maxh rows (the rest = "+N", unfold shows all).
+/// Near-square size that fits n items, width/rows capped (default 3x3: 8 shortcuts + more).
 pub fn auto_size(n: usize, maxw: u32, maxh: u32) -> (u32, u32) {
     let n = n.max(1) as f64;
     let w = (n.sqrt().ceil() as u32).clamp(1, maxw.max(1));
@@ -803,33 +835,128 @@ pub fn auto_size(n: usize, maxw: u32, maxh: u32) -> (u32, u32) {
     (w, h)
 }
 
-/// Auto rows cap: many groups -> short plates side by side, so a big folder opens screen-sized
-/// (was: 130 items -> 5 groups stacked, panel 2280 px tall, past the screen).
+/// Auto grid: 3 columns × 3 rows = 9 cells by default; with more than 9 items the last cell
+/// becomes "+N / بیشتر" (8 shortcuts shown, the rest unfold). Saved w/h override it.
+const AUTO_COLS: u32 = 3;
 const AUTO_ROWS: u32 = 3;
-const AUTO_ROWS_ONE: u32 = 7; // single group (only loose shortcuts)
 const AUTO_COLS_MAX: u32 = 12;
 
-/// Rects of all groups: saved place/size, else auto size + first free spot.
+/// Smallest capacity of a folded plate (slots, including the "+N" cell when it overflows):
+/// a box must show at least 3 shortcuts, never just a "+N" cell or 1-2 icons + "+N".
+pub fn min_capacity(n_items: usize) -> i32 {
+    if n_items <= 3 {
+        n_items.max(1) as i32
+    } else {
+        4
+    }
+}
+
+/// Grow a saved w x rows plate up to `min_capacity` (grow the smaller side first, width on ties),
+/// so resizing/config can never produce a box with fewer than 3 shortcuts visible.
+pub fn grow_to_min(mut w: i32, mut rows: i32, n_items: usize) -> (i32, i32) {
+    let min = min_capacity(n_items);
+    while w * rows < min {
+        if w <= rows {
+            w += 1;
+        } else {
+            rows += 1;
+        }
+    }
+    (w, rows)
+}
+
+/// Number of plates a folder shows: 1..=4 (default 4), never more than its groups.
+pub fn plate_count(cfg: &Config, groups: usize) -> usize {
+    if groups == 0 {
+        return 0;
+    }
+    cfg.plates.unwrap_or(4).clamp(1, 4).min(groups as u32) as usize
+}
+
+/// Groups per plate (in folder order). One plate per group when the count >= group count;
+/// otherwise `plate_count` contiguous plates balancing item counts (DP, deterministic).
+pub fn plates(f: &Folder) -> Vec<Vec<usize>> {
+    let n = f.groups.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let k = plate_count(&f.cfg, n);
+    if k >= n {
+        return (0..n).map(|i| vec![i]).collect();
+    }
+    let w: Vec<usize> = f.groups.iter().map(|g| g.items.len().max(1)).collect();
+    let mut pre = vec![0usize; n + 1];
+    for i in 0..n {
+        pre[i + 1] = pre[i] + w[i];
+    }
+    // best[c][i] = (max chunk weight, sum of squared chunk weights) for first i groups in c plates
+    let inf = (usize::MAX, usize::MAX);
+    let mut best = vec![vec![inf; n + 1]; k + 1];
+    let mut cut = vec![vec![0usize; n + 1]; k + 1];
+    best[0][0] = (0, 0);
+    for c in 1..=k {
+        for i in c..=n {
+            for j in (c - 1)..i {
+                let (m, s) = best[c - 1][j];
+                if m == usize::MAX {
+                    continue;
+                }
+                let cw = pre[i] - pre[j];
+                let cand = (m.max(cw), s + cw * cw);
+                if cand < best[c][i] {
+                    best[c][i] = cand;
+                    cut[c][i] = j;
+                }
+            }
+        }
+    }
+    let mut out = vec![Vec::new(); k];
+    let mut i = n;
+    for c in (1..=k).rev() {
+        let j = cut[c][i];
+        out[c - 1] = (j..i).collect();
+        i = j;
+    }
+    out
+}
+
+/// Rects of all plates: saved place/size, else auto size + first free spot.
+#[cfg(test)]
 pub fn layout(f: &Folder, gravity: i32) -> Vec<GRect> {
-    let total: usize = f.groups.iter().map(|g| g.items.len().max(1)).sum();
+    let p = plates(f);
+    layout_plates(f, &p, gravity)
+}
+
+/// Rects of the given plates (see `plates`): a single-group plate uses that group's saved
+/// place/size/header; a merged plate (several groups, no title) uses its first group's keys.
+pub fn layout_plates(f: &Folder, plates: &[Vec<usize>], gravity: i32) -> Vec<GRect> {
+    let total: usize = plates
+        .iter()
+        .map(|m| m.iter().map(|&gi| f.groups[gi].items.len()).sum::<usize>().max(1))
+        .sum();
     let cols = f.cfg.cols.unwrap_or_else(|| ((total as f64 * 1.6).sqrt().round() as u32).clamp(4, AUTO_COLS_MAX)) as i32;
-    let maxh = if f.groups.len() > 1 { AUTO_ROWS } else { AUTO_ROWS_ONE };
     let mut rects = Vec::new();
-    let mut placed = Vec::new(); // groups with saved place
-    for (i, g) in f.groups.iter().enumerate() {
-        let c = f.cfg.groups.get(&g.name);
+    let mut placed = Vec::new(); // plates with saved place
+    for (i, members) in plates.iter().enumerate() {
+        let Some(&first) = members.first() else { continue };
+        let n_items: usize = members.iter().map(|&gi| f.groups[gi].items.len()).sum();
+        let c = f.cfg.groups.get(&f.groups[first].name);
         // panel hugs its groups: no padding to a minimum width
-        let (aw, ah) = auto_size(g.items.len(), cols as u32, maxh);
+        let (aw, ah) = auto_size(n_items, AUTO_COLS, AUTO_ROWS);
         // saved size never wider / taller than its items need (old builds padded to 3 cols -> empty cells)
-        let n = g.items.len().max(1) as u32;
+        let n = n_items.max(1) as u32;
         let w = c.and_then(|c| c.w).unwrap_or(aw).clamp(1, n) as i32;
         let h = c.and_then(|c| c.h).unwrap_or(ah).clamp(1, n.div_ceil(w as u32)) as i32;
-        let pos = c.and_then(|c| c.x.zip(c.y));
+        let (w, h) = grow_to_min(w, h, n_items);
+        // a folder with a single plate has nothing to be placed relative to: never keep stale
+        // coords from an earlier multi-plate layout (they left empty columns/rows around the box)
+        let pos = if plates.len() == 1 { None } else { c.and_then(|c| c.x.zip(c.y)) };
         let (x, y) = pos.unwrap_or((-1, -1));
         if pos.is_some() {
             placed.push(i);
         }
-        rects.push(GRect::slots(w, h, x.max(0), y.max(0)));
+        let head = if members.len() > 1 { 0 } else { HDR.with(|h| h.get()) };
+        rects.push(GRect::slots_h(w, h, x.max(0), y.max(0), head));
     }
     // saved ones: fix overlaps (a group may have grown since)
     let mut fixed: Vec<GRect> = placed.iter().map(|&i| rects[i]).collect();
@@ -894,6 +1021,23 @@ pub fn settle(r: &mut [GRect], gravity: i32) {
     }
 }
 
+/// Plate nearest the panel's bottom-left corner (owner of the bottom-left resize grip).
+pub fn left_grip(r: &[GRect]) -> Option<usize> {
+    let (_, gh) = extent(r);
+    let bottom = gh as f32 * ROW - GAP;
+    r.iter()
+        .enumerate()
+        .min_by(|(i, a), (j, b)| {
+            let dist = |g: &GRect| {
+                let dx = g.x as f32 * PITCH;
+                let dy = (g.y + g.h) as f32 * ROW - GAP - bottom;
+                dx * dx + dy * dy
+            };
+            dist(a).partial_cmp(&dist(b)).unwrap_or(std::cmp::Ordering::Equal).then(i.cmp(j))
+        })
+        .map(|(i, _)| i)
+}
+
 /// Panel grid size in px for rects (+ extra free cols / half-rows). No minimum: the window hugs the
 /// groups (header buttons keep it >= PANEL_MIN_W, see app.slint).
 pub fn grid_px(r: &[GRect], extra_c: i32, extra_r: i32) -> (f32, f32) {
@@ -908,7 +1052,7 @@ mod tests {
     use super::*;
 
     fn r(x: i32, y: i32, w: i32, h: i32) -> GRect {
-        GRect { x, y, w, h }
+        GRect { x, y, w, h, head: HDR.with(|h| h.get()) }
     }
 
     #[test]
@@ -955,5 +1099,120 @@ mod tests {
                 assert!(!v[i].hits(&v[j]), "{:?} hits {:?}", v[i], v[j]);
             }
         }
+    }
+
+    fn folder_with(groups: &[(&str, usize)]) -> Folder {
+        let mk = |name: &str, n: usize| Group {
+            name: name.into(),
+            dir: PathBuf::from(name),
+            items: (0..n).map(|i| PathBuf::from(format!("{name}/{i}.lnk"))).collect(),
+        };
+        Folder {
+            name: "x".into(),
+            dir: "x".into(),
+            cfg: Config::default(),
+            groups: groups.iter().map(|(name, n)| mk(name, *n)).collect(),
+        }
+    }
+
+    #[test]
+    fn plates_merge_by_count_balancing_items() {
+        let mut f = folder_with(&[("a", 2), ("b", 1), ("c", 1)]);
+        // default 4 -> min(4, groups) = one plate per group
+        assert_eq!(plates(&f), vec![vec![0], vec![1], vec![2]]);
+        f.cfg.plates = Some(2);
+        assert_eq!(plates(&f), vec![vec![0], vec![1, 2]]);
+        f.cfg.plates = Some(1);
+        assert_eq!(plates(&f), vec![vec![0, 1, 2]]);
+        f.groups.clear();
+        assert!(plates(&f).is_empty());
+    }
+
+    #[test]
+    fn auto_grid_defaults_to_3x3_so_8_items_and_more() {
+        let f = folder_with(&[("a", 14)]);
+        let r = layout(&f, 0);
+        assert_eq!(r.len(), 1);
+        // 3x3 cells = 9 slots: 8 shortcuts + "+6" in the last cell
+        assert_eq!((r[0].w, r[0].rows()), (3, 3));
+        // small groups still hug their items (2 items = 2x1)
+        let f = folder_with(&[("a", 2)]);
+        let r = layout(&f, 0);
+        assert_eq!((r[0].w, r[0].rows()), (2, 1));
+        // saved size still wins over the 3x3 default
+        let mut f = folder_with(&[("a", 14)]);
+        f.cfg.groups.insert("a".into(), GroupCfg { w: Some(4), h: Some(2), ..Default::default() });
+        let r = layout(&f, 0);
+        assert_eq!((r[0].w, r[0].rows()), (4, 2));
+    }
+
+    #[test]
+    fn merged_plate_layout_has_no_header() {
+        let mut f = folder_with(&[("a", 2), ("b", 1), ("c", 1)]);
+        f.cfg.plates = Some(1);
+        let r = layout(&f, 0);
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].head, r[0].w, r[0].rows(), r[0].h), (0, 2, 2, 4));
+        // single-group plates keep the header half-row
+        f.cfg.plates = None;
+        let r = layout(&f, 0);
+        assert_eq!(r.len(), 3);
+        assert!(r.iter().all(|g| g.head == 1));
+        assert_eq!(r[0].rows(), 1);
+    }
+
+    #[test]
+    fn left_grip_picks_plate_nearest_panel_bottom_left() {
+        let r = |x, y, w, h| GRect { x, y, w, h, head: 1 };
+        assert_eq!(left_grip(&[r(0, 0, 2, 3), r(2, 0, 1, 3), r(3, 0, 1, 3)]), Some(0));
+        assert_eq!(left_grip(&[r(0, 0, 1, 3), r(0, 3, 1, 3)]), Some(1));
+        assert_eq!(left_grip(&[r(0, 0, 1, 3), r(4, 0, 1, 6)]), Some(0));
+        assert_eq!(left_grip(&[]), None);
+    }
+
+    #[test]
+    fn folded_plate_always_shows_at_least_3_shortcuts() {
+        // 14 items (the reported one-box Demo): a stale 1x1 saves no longer gives a lone "+14"
+        let mut f = folder_with(&[("Apps", 4), ("Games", 3), ("Work", 4), ("Misc", 3)]);
+        f.cfg.plates = Some(1);
+        f.cfg.groups.insert(
+            "Apps".into(),
+            GroupCfg { w: Some(1), h: Some(1), x: Some(1), y: Some(0), ..Default::default() },
+        );
+        let r = layout(&f, 0);
+        assert_eq!((r[0].x, r[0].y, r[0].w, r[0].rows()), (0, 0, 2, 2)); // 3 shortcuts + "+11"
+        assert_eq!(r[0].x, 0, "single plate is anchored at the panel corner, no empty left column");
+        // minimizing a plate with 4+ items snaps back to 2x2
+        f.cfg.groups.get_mut("Apps").unwrap().w = Some(1);
+        f.cfg.groups.get_mut("Apps").unwrap().h = Some(2);
+        let r = layout(&f, 0);
+        assert_eq!((r[0].w, r[0].rows()), (2, 2));
+        // a plate with 3 items still fits all 3 (2x2); with 2 items 2x1 shows both
+        assert_eq!(grow_to_min(1, 1, 3), (2, 2));
+        assert_eq!(grow_to_min(1, 1, 2), (2, 1));
+        assert_eq!(grow_to_min(1, 3, 14), (2, 3)); // 2x3 = 6 cells -> 5 shortcuts + "+N"
+        assert_eq!(grow_to_min(2, 2, 14), (2, 2));
+        // a single-group plate with saved x/y also anchors at 0,0
+        let mut f = folder_with(&[("a", 5)]);
+        f.cfg.groups.insert("a".into(), GroupCfg { x: Some(3), y: Some(4), ..Default::default() });
+        let r = layout(&f, 0);
+        assert_eq!((r[0].x, r[0].y), (0, 0));
+        // several plates keep their saved positions
+        let mut f = folder_with(&[("a", 2), ("b", 2)]);
+        f.cfg.groups.insert("b".into(), GroupCfg { x: Some(3), y: Some(0), ..Default::default() });
+        let r = layout(&f, 0);
+        assert_eq!((r[1].x, r[1].y), (3, 0));
+    }
+
+    #[test]
+    fn legacy_loose_group_cfg_migrates() {
+        let legacy = LEGACY_LOOSE;
+        let json = format!(r#"{{"order":["Docs","{legacy}"],"groups":{{"{legacy}":{{"x":3,"y":6,"w":2}}}}}}"#);
+        let mut c: Config = serde_json::from_str(&json).unwrap();
+        c.migrate_legacy_loose();
+        assert_eq!(c.order, vec!["Docs".to_string(), LOOSE.to_string()]);
+        let g = c.groups.get(LOOSE).expect("loose group kept");
+        assert_eq!((g.x, g.y, g.w), (Some(3), Some(6), Some(2)));
+        assert!(c.groups.get(legacy).is_none());
     }
 }

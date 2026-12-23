@@ -230,17 +230,12 @@ pub fn tray_icon_rgba() -> (u32, u32, Vec<u8>) {
 }
 
 /// Localized tray menu items: (id, label, enabled, checked). `id == 0` is a separator.
-/// 10-12 = new widgets (note, photo from file, photo from clipboard).
 pub fn tray_menu_items(en: bool, autostart: bool) -> Vec<(u32, String, bool, bool)> {
     vec![
-        (10, if en { "New note" } else { "Новая заметка" }.into(), true, false),
-        (11, if en { "Add photo…" } else { "Добавить фото…" }.into(), true, false),
-        (12, if en { "Photo from clipboard" } else { "Фото из буфера" }.into(), true, false),
+        (1, if en { "Start with Windows" } else { "اجرا با ویندوز" }.into(), true, autostart),
+        (2, if en { "Refresh folders" } else { "به‌روزرسانی پوشه‌ها" }.into(), true, false),
         (0, String::new(), true, false),
-        (1, if en { "Start with Windows" } else { "Запуск с Windows" }.into(), true, autostart),
-        (2, if en { "Refresh folders" } else { "Обновить папки" }.into(), true, false),
-        (0, String::new(), true, false),
-        (3, if en { "Quit" } else { "Выход" }.into(), true, false),
+        (3, if en { "Quit" } else { "خروج" }.into(), true, false),
     ]
 }
 

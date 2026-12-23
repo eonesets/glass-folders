@@ -6,7 +6,7 @@
 # Command contracts: src/script_v12.rs (target note N, deactivate, chrome, notecount, notetext, noteedit N on|off,
 # clickhit, wheel TARGET DELTA, lasturl, widgetfile).
 # Window-taking commands (target, shown, fits, inwork, shot, key, type, click) accept target `note N`.
-# Layout contract: "+" center (18, 18), popup row 1 "Заметка" center (86, 50) (see add-menu.gfs).
+# Layout contract: the "+" popup was removed; `addwidget note` creates a fresh NoteWidget (test hook).
 # Default new NoteWidget size is 280x220 logical px (min 200x160; 18x18 bottom-right resize grip is active ONLY when
 # chrome_open == true). (100, 100) lies cleanly inside the plain note body (far from header y < 36, far from the corner
 # grip, and below lines 1-2 checkbox/link hits).
@@ -16,9 +16,7 @@
 #settings {"lang":0,"note_toolbar":false}
 open Work
 wait 500
-click 18 18
-wait 150
-click 86 50
+addwidget note
 wait 400
 notecount 1
 target note 0
@@ -82,9 +80,7 @@ fits note 0
 # fresh long note (note 1) with 18 real Markdown list items (each its own rendered line -> height well above 220px)
 # followed by a checkbox below the fold -> mouse wheel scroll down brings checkbox 0 into view
 target panel
-click 18 18
-wait 150
-click 86 50
+addwidget note
 wait 400
 notecount 2
 target note 1

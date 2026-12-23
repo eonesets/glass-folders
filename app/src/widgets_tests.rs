@@ -571,47 +571,23 @@ fn aspect_resize_min_and_max() {
 
 // ---------- menus ----------
 
-// catches: swapped RU/EN labels or wrong action IDs in the "+" widget creation menu
+// catches: the removed widget creation options (Note / Photo from file / Photo from clipboard) reappearing in the tray menu
 #[test]
-fn widget_menu_items_localized() {
-    let ru = widgets::widget_menu_items(false);
-    let en = widgets::widget_menu_items(true);
-    assert_eq!(
-        ru,
-        vec![(1, "Заметка".to_string()), (2, "Фото из файла…".to_string()), (3, "Фото из буфера".to_string())]
-    );
-    assert_eq!(
-        en,
-        vec![(1, "Note".to_string()), (2, "Photo from file…".to_string()), (3, "Photo from clipboard".to_string())]
-    );
-}
-
-// catches: missing widget creation entries in the tray menu, wrong separator placement, or accidentally marking widget items checked
-#[test]
-fn tray_menu_has_widget_items_first() {
+fn tray_menu_has_no_widget_creation_items() {
     for en in [false, true] {
         for auto in [false, true] {
             let m = crate::win::tray_menu_items(en, auto);
             let ids: Vec<u32> = m.iter().map(|(id, _, _, _)| *id).collect();
-            assert_eq!(ids, vec![10, 11, 12, 0, 1, 2, 0, 3], "en={en} auto={auto}");
-            for (id, text, enabled, checked) in &m {
-                if *id >= 10 {
-                    assert!(*enabled && !*checked && !text.is_empty(), "widget item {id}");
-                }
-            }
+            assert_eq!(ids, vec![1, 2, 0, 3], "en={en} auto={auto}");
+            assert!(ids.iter().all(|id| *id < 10), "no widget creation items 10-12");
             let checked: Vec<u32> = m.iter().filter(|(_, _, _, c)| *c).map(|(id, _, _, _)| *id).collect();
             assert_eq!(checked, if auto { vec![1] } else { vec![] }, "only autostart can be checked");
         }
     }
     let label = |en: bool, id: u32| crate::win::tray_menu_items(en, false).into_iter().find(|i| i.0 == id).unwrap().1;
-    assert_eq!(label(false, 10), "Новая заметка");
-    assert_eq!(label(false, 11), "Добавить фото…");
-    assert_eq!(label(false, 12), "Фото из буфера");
-    assert_eq!(label(true, 10), "New note");
-    assert_eq!(label(true, 11), "Add photo…");
-    assert_eq!(label(true, 12), "Photo from clipboard");
     // v1.1 items keep their meaning
-    assert_eq!(label(false, 1), "Запуск с Windows");
+    assert_eq!(label(false, 1), "اجرا با ویندوز");
+    assert_eq!(label(true, 2), "Refresh folders");
     assert_eq!(label(true, 3), "Quit");
 }
 

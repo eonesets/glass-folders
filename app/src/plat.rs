@@ -93,6 +93,9 @@ pub enum Kind {
     /// v1.2: NoteToolbar popup: never steals focus, not Z-managed
     #[allow(dead_code)]
     Toolbar,
+    /// v1.2: desktop sidebar (edge-docked rail or floating pill): topmost, never steals focus
+    #[allow(dead_code)]
+    Sidebar,
 }
 
 // v1.2 widget helpers (test hooks, clipboard text, wheel, widget resize): own file, plat.rs is oversized.
@@ -346,6 +349,7 @@ thread_local! {
     static WINDOWS: RefCell<HashMap<isize, Weak<GfWindow>>> = RefCell::new(HashMap::new());
     static ALL: RefCell<Vec<Weak<GfWindow>>> = const { RefCell::new(Vec::new()) };
     static SCALE_XS: RefCell<Vec<(usize, usize, u32)>> = const { RefCell::new(Vec::new()) };
+    static SCALE_YS: RefCell<Vec<(usize, usize, u32)>> = const { RefCell::new(Vec::new()) };
     static ZVIEW_RENDERS: Cell<usize> = const { Cell::new(0) };
     static SHOW_DESKTOP: Cell<bool> = const { Cell::new(false) };
     static REORDER_DEPTH: Cell<u32> = const { Cell::new(0) };
@@ -778,31 +782,119 @@ pub(crate) fn scale_pixels(src: &[Bgra], sw: usize, sh: usize, dst: &mut [Bgra],
             let x1 = (x0 + 1).min(sw - 1);
             xs.push((x0, x1, ((fx - x0 as f32) * 256.0) as u32));
         }
-        for y in 0..ch {
-            let fy = ((y as f32 + 0.5) * sh as f32 / ch as f32 - 0.5).max(0.0);
-            let y0 = (fy as usize).min(sh - 1);
-            let y1 = (y0 + 1).min(sh - 1);
-            let ty = ((fy - y0 as f32) * 256.0) as u32;
-            let (r0, r1) = (&src[y0 * sw..y0 * sw + sw], &src[y1 * sw..y1 * sw + sw]);
-            let row = &mut dst[(oy + y) * dw..(oy + y) * dw + dw];
-            if ox > 0 {
-                row[..ox].fill(Bgra::default());
+        SCALE_YS.with(|ycell| {
+            let mut ys = ycell.borrow_mut();
+            ys.clear();
+            ys.reserve(ch);
+            for y in 0..ch {
+                let fy = ((y as f32 + 0.5) * sh as f32 / ch as f32 - 0.5).max(0.0);
+                let y0 = (fy as usize).min(sh - 1);
+                let y1 = (y0 + 1).min(sh - 1);
+                ys.push((y0, y1, ((fy - y0 as f32) * 256.0) as u32));
             }
-            if ox + cw < dw {
-                row[ox + cw..].fill(Bgra::default());
+            #[cfg(target_arch = "x86_64")]
+            unsafe {
+                scale_rows_sse2(src, sw, dst, dw, cw, ox, oy, &xs, &ys, f);
             }
-            for (o, &(x0, x1, tx)) in row[ox..ox + cw].iter_mut().zip(xs.iter()) {
-                let (a, b, c, d) = (r0[x0], r0[x1], r1[x0], r1[x1]);
-                let mix = |p: u8, q: u8, s: u8, t: u8| -> u8 {
-                    let top = p as u32 * (256 - tx) + q as u32 * tx;
-                    let bot = s as u32 * (256 - tx) + t as u32 * tx;
-                    let v = (top * (256 - ty) + bot * ty + 32768) >> 16;
-                    ((v * f + 128) >> 8) as u8
-                };
-                *o = Bgra { b: mix(a.b, b.b, c.b, d.b), g: mix(a.g, b.g, c.g, d.g), r: mix(a.r, b.r, c.r, d.r), a: mix(a.a, b.a, c.a, d.a) };
-            }
-        }
+            #[cfg(not(target_arch = "x86_64"))]
+            scale_rows_scalar(src, sw, dst, dw, cw, ox, oy, &xs, &ys, f);
+        });
     });
+}
+
+/// Scalar reference: per-row bilinear weights along x (x0, x1, tx/256) and y (y0, y1, ty/256).
+#[cfg(not(target_arch = "x86_64"))]
+#[allow(clippy::too_many_arguments)]
+fn scale_rows_scalar(
+    src: &[Bgra],
+    sw: usize,
+    dst: &mut [Bgra],
+    dw: usize,
+    cw: usize,
+    ox: usize,
+    oy: usize,
+    xs: &[(usize, usize, u32)],
+    ys: &[(usize, usize, u32)],
+    f: u32,
+) {
+    for (y, &(y0, y1, ty)) in ys.iter().enumerate() {
+        let r0 = &src[y0 * sw..y0 * sw + sw];
+        let r1 = &src[y1 * sw..y1 * sw + sw];
+        let row = &mut dst[(oy + y) * dw..(oy + y) * dw + dw];
+        if ox > 0 {
+            row[..ox].fill(Bgra::default());
+        }
+        if ox + cw < dw {
+            row[ox + cw..].fill(Bgra::default());
+        }
+        for (o, &(x0, x1, tx)) in row[ox..ox + cw].iter_mut().zip(xs.iter()) {
+            let (a, b, c, d) = (r0[x0], r0[x1], r1[x0], r1[x1]);
+            let mix = |p: u8, q: u8, s: u8, t: u8| -> u8 {
+                let top = p as u32 * (256 - tx) + q as u32 * tx;
+                let bot = s as u32 * (256 - tx) + t as u32 * tx;
+                let v = (top * (256 - ty) + bot * ty + 32768) >> 16;
+                ((v * f + 128) >> 8) as u8
+            };
+            *o = Bgra { b: mix(a.b, b.b, c.b, d.b), g: mix(a.g, b.g, c.g, d.g), r: mix(a.r, b.r, c.r, d.r), a: mix(a.a, b.a, c.a, d.a) };
+        }
+    }
+}
+
+/// SSE2 path (always available on x86_64): the 4 BGRA channels of a pixel are interpolated together as
+/// u16 lanes, rounded to 8 bit, blended along y in i32 lanes, then faded (same math as the scalar one).
+#[cfg(target_arch = "x86_64")]
+#[allow(clippy::too_many_arguments)]
+unsafe fn scale_rows_sse2(
+    src: &[Bgra],
+    sw: usize,
+    dst: &mut [Bgra],
+    dw: usize,
+    cw: usize,
+    ox: usize,
+    oy: usize,
+    xs: &[(usize, usize, u32)],
+    ys: &[(usize, usize, u32)],
+    f: u32,
+) {
+    use std::arch::x86_64::*;
+    let zero = _mm_setzero_si128();
+    let round16 = _mm_set1_epi16(128);
+    let round32 = _mm_set1_epi32(128);
+    let vf = _mm_set1_epi16(f as i16);
+    let src0 = src.as_ptr();
+    let dst0 = dst.as_mut_ptr();
+    for (y, &(y0, y1, ty)) in ys.iter().enumerate() {
+        let r0 = src0.add(y0 * sw);
+        let r1 = src0.add(y1 * sw);
+        let row = dst0.add((oy + y) * dw);
+        std::ptr::write_bytes(row, 0, ox);
+        std::ptr::write_bytes(row.add(ox + cw), 0, dw - ox - cw);
+        let wv = _mm_set1_epi32(((ty as i32) << 16) | (256 - ty) as i32);
+        for (x, &(x0, x1, tx)) in xs.iter().enumerate() {
+            let w0 = _mm_set1_epi16((256 - tx) as i16);
+            let w1 = _mm_set1_epi16(tx as i16);
+            let load = |p: *const Bgra| -> __m128i {
+                let v = _mm_cvtsi32_si128((p as *const i32).read_unaligned());
+                _mm_unpacklo_epi8(v, zero)
+            };
+            let a = load(r0.add(x0));
+            let b = load(r0.add(x1));
+            let c = load(r1.add(x0));
+            let d = load(r1.add(x1));
+            let top = _mm_add_epi16(_mm_mullo_epi16(a, w0), _mm_mullo_epi16(b, w1));
+            let top = _mm_srli_epi16(_mm_add_epi16(top, round16), 8);
+            let bot = _mm_add_epi16(_mm_mullo_epi16(c, w0), _mm_mullo_epi16(d, w1));
+            let bot = _mm_srli_epi16(_mm_add_epi16(bot, round16), 8);
+            let ab = _mm_unpacklo_epi16(top, bot);
+            let v = _mm_madd_epi16(ab, wv);
+            let v = _mm_srli_epi32(_mm_add_epi32(v, round32), 8);
+            let v16 = _mm_packs_epi32(v, v);
+            let out = _mm_mullo_epi16(v16, vf);
+            let out = _mm_srli_epi16(_mm_add_epi16(out, round16), 8);
+            let out8 = _mm_packus_epi16(out, out);
+            (row.add(ox + x) as *mut i32).write_unaligned(_mm_cvtsi128_si32(out8));
+        }
+    }
 }
 
 /// Screen rect of a window (physical px).
@@ -819,6 +911,15 @@ pub fn cursor_logical(window: &slint::Window) -> Option<(f32, f32)> {
     Some((x / s, y / s))
 }
 
+/// Cursor in screen coords (logical px at this window's scale). Unlike `cursor_logical` it does
+/// not shift when the window itself slides under the pointer (bottom-left corner resize drag).
+pub fn cursor_screen_logical(window: &slint::Window) -> Option<(f32, f32)> {
+    let g = find(window)?;
+    let c = cursor_pos();
+    let s = g.scale.get();
+    Some((c.x as f32 / s, c.y as f32 / s))
+}
+
 pub fn rect_of(window: &slint::Window) -> Option<RECT> {
     let g = find(window)?;
     let mut r = RECT::default();
@@ -826,6 +927,28 @@ pub fn rect_of(window: &slint::Window) -> Option<RECT> {
         let _ = GetWindowRect(g.hwnd.get(), &mut r);
     }
     Some(r)
+}
+
+/// Move + resize a window in one SetWindowPos: no intermediate old-size frame at the new spot
+/// (sidebar expand/collapse/edge switch animations).
+pub fn set_physical_rect(window: &slint::Window, x: i32, y: i32, w: u32, h: u32) {
+    let Some(g) = find(window) else { return };
+    let (w, h) = (w.max(1), h.max(1));
+    let size_changed = g.size.get() != PhysicalSize::new(w, h);
+    g.size.set(PhysicalSize::new(w, h));
+    unsafe {
+        let _ = SetWindowPos(g.hwnd.get(), None, x, y, w as i32, h as i32, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if size_changed {
+        let s = g.scale.get();
+        g.window.dispatch_event(WindowEvent::Resized { size: LogicalSize::new(w as f32 / s, h as f32 / s) });
+    }
+    g.request_redraw();
+}
+
+/// True while a native drag owns the pointer on this window (start_move / tile drag / widget resize).
+pub fn is_dragging(window: &slint::Window) -> bool {
+    find(window).is_some_and(|g| g.drag.get().is_some())
 }
 
 /// Free desktop (icon layer / wallpaper) under screen point p, not some app window.
@@ -2102,9 +2225,14 @@ impl Platform for GfPlatform {
             let mut animating = false;
             ALL.with(|v| {
                 for g in v.borrow().iter().filter_map(|w| w.upgrade()) {
-                    if g.window.has_active_animations() {
+                    // hidden windows keep a stale flag after their last render -> never pace on them
+                    if g.window.is_visible() && g.window.has_active_animations() {
                         animating = true;
-                        g.request_redraw();
+                        // zoom (open/close) frames reuse the cached render: Slint's own animations must not
+                        // mark it dirty every frame (a real content change calls request_redraw itself)
+                        if g.zview.get().is_none() {
+                            g.request_redraw();
+                        }
                     }
                 }
             });

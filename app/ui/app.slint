@@ -1,8 +1,8 @@
 // Кратко: интерфейс — окно открытой папки (Panel) и плитка папки на столе (Tile).
 // Geometry is computed in Rust (model.rs); this file only draws.
 
-import { AddMenu, PlusBtn } from "widgets.slint";
 export { PhotoWidget, NoteWidget, NoteToolbar } from "widgets.slint";
+export { Sidebar } from "sidebar.slint";
 
 
 export struct SlotData {
@@ -16,12 +16,14 @@ export struct GroupData {
     name: string,
     tint: color,
     colored: bool,
-    fixed: bool, // "Разное" = folder root, cannot be renamed
+    fixed: bool, // "سایر" = folder root, cannot be renamed
+    titled: bool, // single group plate: title/dot may show (merged plates are untitled)
     idx: int,
     x: length,
     y: length,
     w: length,
     h: length,
+    head: length, // content offset under the header: 30px or 0px (merged / plain plate)
     cols: int, // size in slots
     rows: int,
     n: int, // item count (all items are in `items`; overflow shown as "+N")
@@ -233,7 +235,7 @@ component Slot inherits Rectangle {
     in property <bool> labels;
     in property <bool> dark;
     in property <float> lifted: 1; // opacity: dragged item = faint placeholder / hidden
-    in property <bool> en; // English UI
+    in property <bool> en; // English UI (else Persian)
     in property <int> more; // > 0: this slot shows "+N" instead of its icon; < 0: "fold back" slot
     callback clicked;
     callback drag-move(length, length);
@@ -276,7 +278,7 @@ component Slot inherits Rectangle {
     }
     Text {
         visible: labels;
-        text: more > 0 ? (en ? "more" : "ещё") : more < 0 ? (en ? "fold" : "свернуть") : d.name;
+        text: more > 0 ? (en ? "more" : "بیشتر") : more < 0 ? (en ? "fold" : "جمع‌کردن") : d.name;
         x: 3px;
         y: 57px;
         width: parent.width - 6px;
@@ -374,11 +376,17 @@ export component Panel inherits Window {
 
     in property <bool> pinned; // pinned open on the desktop (tile hidden)
     in property <int> isize: 1; // icon size 0..2 (settings page)
-    in property <bool> en; // UI language: true = English, false = Russian
+    in property <int> plates: 4; // per-folder: group plates shown, 1..4 (settings page)
+    in property <int> left-idx: -1; // plate at the panel's bottom-left corner (resize grip target; -1 none/open)
+    in property <bool> en; // UI language: true = English, false = Persian
     in property <bool> note-toolbar: true; // settings: formatting toolbar for notes
+    in property <int> sidebar-pos: 0; // settings: sidebar edge 0 left, 1 top, 2 right
+    in property <bool> sidebar-floating; // settings: sidebar floats freely on the desktop
+    in property <bool> sidebar-icons: true; // settings: collapsed sidebar shows pinned app icons (off = thin strip)
+    in property <length> settings-max-h: 100000px; // settings page: tallest panel that still fits the work area (Rust)
+    property <length> settings-scroll-y: 0px; // settings page scroll offset (reset on every page change)
+    changed page => { root.settings-scroll-y = 0px; }
     in-out property <bool> chrome-open: true; // pinned folder header visible
-    in-out property <bool> add-open: false; // "+" widget creation menu open
-    callback create-widget(string); // "note" | "photo_file" | "photo_clip"
     callback wake-chrome(); // click on empty frame of collapsed pinned folder
     callback collapse-chrome(); // Escape on open pinned folder
     callback toggle-pin();
@@ -397,8 +405,8 @@ export component Panel inherits Window {
     callback item-drag(int, length, length, bool);
     callback item-drop(int, length, length, bool);
     // drag of a group by its header (resize = false) or corner grip (resize = true): idx, point in grid coords
-    callback group-drag(int, length, length, bool);
-    callback group-drop(int, length, length, bool);
+    callback group-drag(int, length, length, int); // mode: 0 move, 1 resize from the bottom-left corner
+    callback group-drop(int, length, length, int);
     callback drag-cancel();
     callback rename-group(string, string); // old name, typed name
 
@@ -414,6 +422,7 @@ export component Panel inherits Window {
     property <int> drag-group: -1; // group the dragged item comes from
     property <int> drag-k: -1; // its index there
     out property <int> gdrag: -1; // group being moved / resized
+    property <bool> left-hot; // cursor is over the plate owning the bottom-left resize grip
     property <image> drag-icon;
     property <length> drag-x; // cursor, panel coords
     property <length> drag-y;
@@ -445,11 +454,11 @@ export component Panel inherits Window {
     // settings page needs room: panel grows while it is shown
     // folder page: hugs its groups, keeping 168px header min-w while chrome is open (0px when collapsed)
     out property <length> min-w: page == 1 ? 372px : (chrome-vis ? 168px : 0px);
-    out property <length> settings-h: 930px;
+    out property <length> settings-h: 1154px;
 
     in property <bool> grow-anim; // window size glides (groups make room, unfold, settings); off while opening
     width: max(grid-w + 2 * pad, min-w);
-    height: page == 1 ? max(grid-h + top + pad, settings-h) : grid-h + top + pad;
+    height: page == 1 ? min(max(grid-h + top + pad, settings-h), max(settings-max-h, top + pad)) : grid-h + top + pad;
     animate width, height { duration: grow-anim ? 170ms : 0ms; easing: ease-out; }
 
     // below header, inside window
@@ -490,9 +499,7 @@ export component Panel inherits Window {
     fs := FocusScope {
         key-pressed(e) => {
             if (e.text == Key.Escape) {
-                if (add-open) {
-                    add-open = false;
-                } else if (page == 1) {
+                if (page == 1) {
                     page = 0;
                     root.page-changed(0);
                 } else if (pinned && chrome-open) {
@@ -535,23 +542,14 @@ export component Panel inherits Window {
             }
         }
 
-        // "+" widget creator circle button (x: 6..30, y: 6..30, center 18, 18)
-        if chrome-vis && page == 0: PlusBtn {
-            x: 6px;
-            y: 6px;
-            dark: root.dark;
-            open: root.add-open;
-            clicked => { root.add-open = !root.add-open; }
-        }
         if chrome-vis && page == 0 && ptitle && parent.width > 190px: Dot {
-            x: 36px;
+            x: 16px;
             y: 17px;
             c: folder-tint;
             empty: !folder-colored;
             dark: root.dark;
             clicked => {
-                root.add-open = false;
-                root.pick-for(-1, 36px, 36px);
+                root.pick-for(-1, 16px, 36px);
             }
         }
         if chrome-vis && page == 1: CapButton {
@@ -568,12 +566,12 @@ export component Panel inherits Window {
         }
         if chrome-vis: Text {
             visible: page == 1 || ptitle;
-            x: page == 0 ? 56px : 50px;
+            x: page == 0 ? 36px : 50px;
             y: page == 0 ? 12px : 0px; // settings title: centered with back arrow / gear (36px buttons)
             height: page == 0 ? 24px : 36px;
             width: parent.width - self.x - 142px;
             opacity: self.width > 36px ? 1 : 0; // narrow window: dot only, no "..." stub
-            text: page == 0 ? folder-name : (root.en ? "Settings" : "Настройки");
+            text: page == 0 ? folder-name : (root.en ? "Settings" : "تنظیمات");
             font-size: page == 0 ? 16px : 14px;
             font-weight: 600;
             overflow: elide;
@@ -587,7 +585,6 @@ export component Panel inherits Window {
             glyph-size: 14px;
             dark: root.dark;
             clicked => {
-                root.add-open = false;
                 page = page == 1 ? 0 : 1;
                 root.page-changed(page);
             }
@@ -601,7 +598,6 @@ export component Panel inherits Window {
             glyph-size: 14px;
             dark: root.dark;
             clicked => {
-                root.add-open = false;
                 root.toggle-pin();
             }
         }
@@ -613,7 +609,6 @@ export component Panel inherits Window {
             dark: root.dark;
             border-top-right-radius: 8px;
             clicked => {
-                root.add-open = false;
                 root.close-panel();
             }
         }
@@ -640,7 +635,7 @@ export component Panel inherits Window {
                     x: 10px;
                     y: 7px;
                     width: parent.width - 16px;
-                    text: (root.en ? "New group" : "Новая группа");
+                    text: (root.en ? "New group" : "گروه جدید");
                     font-size: 11px;
                     font-weight: 600;
                     overflow: elide;
@@ -668,8 +663,13 @@ export component Panel inherits Window {
                 drop-shadow-blur: lifting ? 14px : 0px;
                 drop-shadow-color: #00000040;
 
-                // hover (shows resize grip); right click anywhere on the plate = color
+                // hover (shows the resize grip); right click anywhere on the plate = color
                 hov := TouchArea {
+                    changed has-hover => {
+                        if (g.idx == root.left-idx) {
+                            root.left-hot = self.has-hover;
+                        }
+                    }
                     pointer-event(e) => {
                         if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
                             root.pick-for(g.idx, pad + g.x + self.mouse-x, top + g.y + self.mouse-y);
@@ -678,7 +678,7 @@ export component Panel inherits Window {
                 }
 
                 Dot {
-                    visible: root.dots;
+                    visible: root.dots && g.titled;
                     x: 7px;
                     y: 8px;
                     c: g.tint;
@@ -687,12 +687,12 @@ export component Panel inherits Window {
                     clicked => { root.pick-for(g.idx, pad + g.x + 4px, top + g.y + 26px); }
                 }
                 Text {
-                    visible: root.names && root.rename-idx != g.idx;
+                    visible: root.names && g.titled && root.rename-idx != g.idx;
                     x: root.dots ? 26px : 10px;
                     y: 5px;
                     height: 20px;
                     width: parent.width - self.x - 4px;
-                    text: g.fixed ? (root.en ? "Misc" : "Разное") : g.name;
+                    text: g.fixed ? (root.en ? "Misc" : "سایر") : g.name;
                     font-size: 12px;
                     font-weight: 600;
                     overflow: elide;
@@ -704,11 +704,11 @@ export component Panel inherits Window {
                     x: root.dots ? 26px : 0px;
                     y: 0;
                     width: parent.width - self.x - 4px;
-                    height: root.head;
+                    height: g.head;
                     enabled: root.rename-idx != g.idx;
                     property <bool> moving;
                     double-clicked => {
-                        if (!g.fixed && root.names) {
+                        if (!g.fixed && root.names && g.titled) {
                             root.rename-idx = g.idx;
                         }
                     }
@@ -718,7 +718,7 @@ export component Panel inherits Window {
                             root.lift-group(g);
                         }
                         if (moving) {
-                            root.group-drag(g.idx, gr.x + self.x + self.mouse-x - pad, gr.y + self.y + self.mouse-y - top, false);
+                            root.group-drag(g.idx, gr.x + self.x + self.mouse-x - pad, gr.y + self.y + self.mouse-y - top, 0);
                         }
                     }
                     pointer-event(e) => {
@@ -727,7 +727,7 @@ export component Panel inherits Window {
                         } else if (moving && e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
                             moving = false;
                             root.gdrag = -1;
-                            root.group-drop(g.idx, gr.x + self.x + self.mouse-x - pad, gr.y + self.y + self.mouse-y - top, false);
+                            root.group-drop(g.idx, gr.x + self.x + self.mouse-x - pad, gr.y + self.y + self.mouse-y - top, 0);
                         } else if (moving && e.kind == PointerEventKind.cancel) {
                             moving = false;
                             root.gdrag = -1;
@@ -736,7 +736,7 @@ export component Panel inherits Window {
                     }
                 }
                 // inline rename: Enter = rename folder, Esc / focus loss = keep name
-                if root.rename-idx == g.idx: Rectangle {
+                if root.rename-idx == g.idx && g.titled: Rectangle {
                     x: root.dots ? 22px : 6px;
                     y: 5px;
                     height: 20px;
@@ -777,6 +777,17 @@ export component Panel inherits Window {
                         }
                     }
                 }
+                // collapsed pinned folder: clicking the plate's empty background (not a shortcut
+                // slot) wakes the header/options too, same as clicking the gray frame around plates;
+                // declared before the slots so shortcut clicks still launch directly
+                if root.pinned && !root.chrome-open && page == 0: TouchArea {
+                    clicked => { root.wake-chrome(); }
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                            root.pick-for(g.idx, pad + g.x + self.mouse-x, top + g.y + self.mouse-y);
+                        }
+                    }
+                }
                 for s in g.items: Slot {
                     property <bool> me: root.drag-id == s.id;
                     // place after the dragged item left (same group: later ones step back) ...
@@ -784,7 +795,7 @@ export component Panel inherits Window {
                     // ... and made room for it at drop-index (target group)
                     property <int> e: me ? (hot ? root.drop-index : s.k) : e0 + (hot && e0 >= root.drop-index ? 1 : 0);
                     x: mod(e, g.cols) * 84px;
-                    y: root.head + floor(e / g.cols) * 84px;
+                    y: g.head + floor(e / g.cols) * 84px;
                     animate x, y { duration: 160ms; easing: ease-out; }
                     visible: e < cap;
                     more: !me && n-eff > cap && e == cap - 1 ? n-eff - cap + 1 : 0;
@@ -832,7 +843,7 @@ export component Panel inherits Window {
                 if g.open: Slot {
                     property <int> e: n-eff;
                     x: mod(e, g.cols) * 84px;
-                    y: root.head + floor(e / g.cols) * 84px;
+                    y: g.head + floor(e / g.cols) * 84px;
                     animate x, y { duration: 160ms; easing: ease-out; }
                     d: { name: "", id: -1, k: -1 };
                     more: -1;
@@ -846,10 +857,10 @@ export component Panel inherits Window {
                     x: 0; y: 0; width: 6px; height: parent.height;
                     enabled: root.drag-id < 0;
                     lifted => { root.lift-group(g); }
-                    go(px, py) => { root.group-drag(g.idx, gr.x + px - pad, gr.y + py - top, false); }
+                    go(px, py) => { root.group-drag(g.idx, gr.x + px - pad, gr.y + py - top, 0); }
                     done(px, py) => {
                         root.gdrag = -1;
-                        root.group-drop(g.idx, gr.x + px - pad, gr.y + py - top, false);
+                        root.group-drop(g.idx, gr.x + px - pad, gr.y + py - top, 0);
                     }
                     cancel => {
                         root.gdrag = -1;
@@ -860,10 +871,10 @@ export component Panel inherits Window {
                     x: parent.width - 6px; y: 0; width: 6px; height: parent.height;
                     enabled: root.drag-id < 0;
                     lifted => { root.lift-group(g); }
-                    go(px, py) => { root.group-drag(g.idx, gr.x + px - pad, gr.y + py - top, false); }
+                    go(px, py) => { root.group-drag(g.idx, gr.x + px - pad, gr.y + py - top, 0); }
                     done(px, py) => {
                         root.gdrag = -1;
-                        root.group-drop(g.idx, gr.x + px - pad, gr.y + py - top, false);
+                        root.group-drop(g.idx, gr.x + px - pad, gr.y + py - top, 0);
                     }
                     cancel => {
                         root.gdrag = -1;
@@ -874,67 +885,74 @@ export component Panel inherits Window {
                     x: 0; y: parent.height - 6px; width: parent.width; height: 6px;
                     enabled: root.drag-id < 0;
                     lifted => { root.lift-group(g); }
-                    go(px, py) => { root.group-drag(g.idx, gr.x + px - pad, gr.y + py - top, false); }
+                    go(px, py) => { root.group-drag(g.idx, gr.x + px - pad, gr.y + py - top, 0); }
                     done(px, py) => {
                         root.gdrag = -1;
-                        root.group-drop(g.idx, gr.x + px - pad, gr.y + py - top, false);
+                        root.group-drop(g.idx, gr.x + px - pad, gr.y + py - top, 0);
                     }
                     cancel => {
                         root.gdrag = -1;
                         root.drag-cancel();
                     }
                 }
-                if root.head == 0: Grip {
+                if g.head == 0px: Grip {
                     x: 0; y: 0; width: parent.width; height: 6px;
                     enabled: root.drag-id < 0;
                     lifted => { root.lift-group(g); }
-                    go(px, py) => { root.group-drag(g.idx, gr.x + px - pad, gr.y + py - top, false); }
+                    go(px, py) => { root.group-drag(g.idx, gr.x + px - pad, gr.y + py - top, 0); }
                     done(px, py) => {
                         root.gdrag = -1;
-                        root.group-drop(g.idx, gr.x + px - pad, gr.y + py - top, false);
+                        root.group-drop(g.idx, gr.x + px - pad, gr.y + py - top, 0);
                     }
                     cancel => {
                         root.gdrag = -1;
                         root.drag-cancel();
                     }
                 }
-                // resize grip (bottom-right): drag = change size in whole slots
-                TouchArea {
-                    x: parent.width - 18px;
-                    y: parent.height - 18px;
-                    width: 18px;
-                    height: 18px;
-                    property <bool> sizing;
-                    moved => {
-                        if (self.pressed) {
+            }
+
+            // resize grip: L mark on the panel's outer bottom-left corner, drag = resize the plate
+            // sitting in that corner (folded plates only; hidden while a plate is unfolded)
+            TouchArea {
+                x: 0;
+                y: parent.height - 18px;
+                width: 18px;
+                height: 18px;
+                enabled: page == 0 && root.left-idx >= 0;
+                property <bool> sizing;
+                property <int> idx: -1;
+                moved => {
+                    if (self.pressed && root.left-idx >= 0) {
+                        if (!sizing) {
                             sizing = true;
-                            root.lift-group(g);
-                            root.group-drag(g.idx, gr.x + self.x + self.mouse-x - pad, gr.y + self.y + self.mouse-y - top, true);
+                            idx = root.left-idx;
+                            root.gdrag = idx;
                         }
+                        root.group-drag(idx, self.x + self.mouse-x - pad, self.y + self.mouse-y - top, 1);
                     }
-                    pointer-event(e) => {
-                        if (sizing && e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
-                            sizing = false;
-                            root.gdrag = -1;
-                            root.group-drop(g.idx, gr.x + self.x + self.mouse-x - pad, gr.y + self.y + self.mouse-y - top, true);
-                        } else if (sizing && e.kind == PointerEventKind.cancel) {
-                            sizing = false;
-                            root.gdrag = -1;
-                            root.drag-cancel();
-                        }
+                }
+                pointer-event(e) => {
+                    if (sizing && e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                        sizing = false;
+                        root.group-drop(idx, self.x + self.mouse-x - pad, self.y + self.mouse-y - top, 1);
+                        root.gdrag = -1;
+                    } else if (sizing && e.kind == PointerEventKind.cancel) {
+                        sizing = false;
+                        root.gdrag = -1;
+                        root.drag-cancel();
                     }
-                    // corner mark, on hover
-                    if hov.has-hover || self.has-hover || lifting: Path {
-                        x: 5px;
-                        y: 5px;
-                        width: 8px;
-                        height: 8px;
-                        viewbox-width: 8;
-                        viewbox-height: 8;
-                        commands: "M 8 0 L 8 8 L 0 8";
-                        stroke: dark ? #ffffff90 : #00000070;
-                        stroke-width: 1.5px;
-                    }
+                }
+                // corner mark, on hover
+                if root.left-idx >= 0 && (root.left-hot || self.has-hover || root.gdrag == root.left-idx): Path {
+                    x: 5px;
+                    y: 5px;
+                    width: 8px;
+                    height: 8px;
+                    viewbox-width: 8;
+                    viewbox-height: 8;
+                    commands: "M 0 0 L 0 8 L 8 8";
+                    stroke: dark ? #ffffff90 : #00000070;
+                    stroke-width: 1.5px;
                 }
             }
 
@@ -959,14 +977,33 @@ export component Panel inherits Window {
         }
 
         // ---------- settings page ----------
-        // two blocks: the folder itself (window header + desktop tile) and the groups inside it
+        // viewport below the header: the page scrolls (mouse wheel / touch) when the panel is capped to the work area
         if page == 1: Rectangle {
+            x: 0;
+            y: top;
+            width: root.width;
+            height: max(1px, root.height - top);
+            clip: true;
+
+            settings-flick := Flickable {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                content-width: parent.width;
+                content-height: max(self.height, root.settings-h - top);
+                content-y <=> root.settings-scroll-y;
+
+            // two blocks: the folder itself (window header + desktop tile) and the groups inside it
+            settings-page := Rectangle {
             property <length> cw: parent.width - 2 * pad; // card width
             opacity: 0;
-            y: 10px;
+            y: 10px - top;
+            width: parent.width;
+            height: max(settings-flick.height + top, root.settings-h);
             init => {
                 self.opacity = 1;
-                self.y = 0;
+                self.y = 0px - top;
             }
             animate opacity { duration: 180ms; delay: 70ms; easing: ease-out; }
             animate y { duration: 240ms; delay: 70ms; easing: cubic-bezier(0.2, 0.9, 0.3, 1); }
@@ -974,7 +1011,7 @@ export component Panel inherits Window {
             SectionTitle {
                 x: pad + 2px;
                 y: top;
-                text: (root.en ? "Folder" : "Папка");
+                text: (root.en ? "Folder" : "پوشه");
                 dark: root.dark;
             }
             Card {
@@ -986,7 +1023,7 @@ export component Panel inherits Window {
                 SwitchRow {
                     y: 0;
                     height: 44px;
-                    label: (root.en ? "Folder window title" : "Название окна папки");
+                    label: (root.en ? "Folder window title" : "عنوان پنجرهٔ پوشه");
                     on: root.ptitle;
                     dark: root.dark;
                     accent: root.accent;
@@ -996,7 +1033,7 @@ export component Panel inherits Window {
                     y: 44px;
                     height: 44px;
                     line: true;
-                    label: (root.en ? "Name on desktop" : "Название на рабочем столе");
+                    label: (root.en ? "Name on desktop" : "نام روی دسکتاپ");
                     on: root.tnames;
                     dark: root.dark;
                     accent: root.accent;
@@ -1006,7 +1043,7 @@ export component Panel inherits Window {
                     y: 88px;
                     height: 44px;
                     line: true;
-                    label: (root.en ? "Snap to grid" : "Привязка к сетке");
+                    label: (root.en ? "Snap to grid" : "چسبیدن به شبکه");
                     on: root.snap;
                     dark: root.dark;
                     accent: root.accent;
@@ -1016,7 +1053,7 @@ export component Panel inherits Window {
                     y: 132px;
                     height: 44px;
                     line: true;
-                    label: (root.en ? "Start with Windows" : "Запуск с Windows");
+                    label: (root.en ? "Start with Windows" : "اجرا با ویندوز");
                     on: root.autostart;
                     dark: root.dark;
                     accent: root.accent;
@@ -1027,7 +1064,7 @@ export component Panel inherits Window {
             SectionTitle {
                 x: pad + 2px;
                 y: top + 216px;
-                text: (root.en ? "Folder subgroups" : "Подгруппы папки");
+                text: (root.en ? "Folder subgroups" : "زیرگروه‌های پوشه");
                 dark: root.dark;
             }
             Card {
@@ -1039,7 +1076,7 @@ export component Panel inherits Window {
                 SwitchRow {
                     y: 0;
                     height: 44px;
-                    label: (root.en ? "Subgroup names" : "Названия подгрупп");
+                    label: (root.en ? "Subgroup names" : "نام زیرگروه‌ها");
                     on: root.names;
                     dark: root.dark;
                     accent: root.accent;
@@ -1049,7 +1086,7 @@ export component Panel inherits Window {
                     y: 44px;
                     height: 44px;
                     line: true;
-                    label: (root.en ? "Color tags" : "Цветовые метки");
+                    label: (root.en ? "Color tags" : "برچسب‌های رنگی");
                     on: root.dots;
                     dark: root.dark;
                     accent: root.accent;
@@ -1059,30 +1096,50 @@ export component Panel inherits Window {
                     y: 88px;
                     height: 44px;
                     line: true;
-                    label: (root.en ? "Shortcut labels" : "Подписи под ярлыками");
+                    label: (root.en ? "Shortcut labels" : "برچسب میان‌برها");
                     on: root.labels;
                     dark: root.dark;
                     accent: root.accent;
                     toggled => { root.set-opt("labels", root.labels ? 0 : 1); }
                 }
+                // per-folder: 1..4 group plates (fewer plates = groups merged, no titles)
                 Hairline {
                     y: 132px;
                     x: 14px;
                     width: parent.width - 28px;
                     dark: root.dark;
                 }
-                // label on its own line, choice under it: fits the narrowest panel
                 RowText {
+                    x: 0;
                     y: 132px;
+                    width: (parent.width - 36px) / 2;
                     height: 40px;
-                    label: (root.en ? "Pull groups to corner" : "Притяжение групп к углу");
+                    label: (root.en ? "Number of boxes" : "تعداد کادرها");
                     dark: root.dark;
                 }
                 Seg {
                     x: 12px;
-                    y: 132px + 40px;
-                    seg-w: (parent.width - 28px) / 3;
-                    items: root.en ? ["None", "Left", "Right"] : ["Нет", "Влево", "Вправо"];
+                    y: 172px;
+                    seg-w: (parent.width - 44px) / 8;
+                    items: ["1", "2", "3", "4"];
+                    sel: root.plates - 1;
+                    dark: root.dark;
+                    pick(i) => { root.set-opt("plates", i + 1); }
+                }
+                // label on its own line, choice under it: fits the narrowest panel
+                RowText {
+                    x: parent.width - 178px;
+                    y: 132px;
+                    width: (parent.width - 36px) / 2;
+                    height: 40px;
+                    label: (root.en ? "Pull to corner" : "کشیدن به گوشه");
+                    dark: root.dark;
+                }
+                Seg {
+                    x: parent.width - 164px;
+                    y: 172px;
+                    seg-w: (parent.width - 44px) / 6;
+                    items: root.en ? ["None", "Left", "Right"] : ["هیچ‌کدام", "چپ", "راست"];
                     sel: root.gravity;
                     dark: root.dark;
                     pick(i) => { root.set-opt("gravity", i); }
@@ -1092,7 +1149,7 @@ export component Panel inherits Window {
             SectionTitle {
                 x: pad + 2px;
                 y: top + 472px;
-                text: (root.en ? "Glass" : "Стекло");
+                text: (root.en ? "Glass" : "شیشه");
                 dark: root.dark;
             }
             Card {
@@ -1105,7 +1162,7 @@ export component Panel inherits Window {
                     x: 12px;
                     y: 12px;
                     seg-w: (parent.width - 28px) / 3;
-                    items: root.en ? ["Dense", "Medium", "Clear"] : ["Плотное", "Среднее", "Прозрачное"];
+                    items: root.en ? ["Dense", "Medium", "Clear"] : ["متراکم", "متوسط", "شفاف"];
                     sel: root.glass;
                     dark: root.dark;
                     pick(i) => { root.set-opt("glass", i); }
@@ -1116,7 +1173,7 @@ export component Panel inherits Window {
             SectionTitle {
                 x: pad + 2px;
                 y: top + 564px;
-                text: (root.en ? "Icon size" : "Размер иконок");
+                text: (root.en ? "Icon size" : "اندازهٔ آیکون‌ها");
                 dark: root.dark;
             }
             Card {
@@ -1129,7 +1186,7 @@ export component Panel inherits Window {
                     x: 12px;
                     y: 12px;
                     seg-w: (parent.width - 28px) / 3;
-                    items: root.en ? ["Small", "Medium", "Large"] : ["Мелкие", "Средние", "Крупные"];
+                    items: root.en ? ["Small", "Medium", "Large"] : ["کوچک", "متوسط", "بزرگ"];
                     sel: root.isize;
                     dark: root.dark;
                     pick(i) => { root.set-opt("isize", i); }
@@ -1140,7 +1197,7 @@ export component Panel inherits Window {
             SectionTitle {
                 x: pad + 2px;
                 y: top + 656px;
-                text: (root.en ? "Language" : "Язык");
+                text: (root.en ? "Language" : "زبان");
                 dark: root.dark;
             }
             Card {
@@ -1153,7 +1210,7 @@ export component Panel inherits Window {
                     x: 12px;
                     y: 12px;
                     seg-w: (parent.width - 28px) / 2;
-                    items: ["Русский", "English"];
+                    items: ["فارسی", "English"];
                     sel: root.en ? 1 : 0;
                     dark: root.dark;
                     pick(i) => { root.set-opt("lang", i); }
@@ -1163,7 +1220,7 @@ export component Panel inherits Window {
             SectionTitle {
                 x: pad + 2px;
                 y: top + 748px;
-                text: (root.en ? "Notes" : "Заметки");
+                text: (root.en ? "Notes" : "یادداشت‌ها");
                 dark: root.dark;
             }
             Card {
@@ -1175,7 +1232,7 @@ export component Panel inherits Window {
                 SwitchRow {
                     y: 0;
                     height: 44px;
-                    label: (root.en ? "Formatting toolbar" : "Панель форматирования");
+                    label: (root.en ? "Formatting toolbar" : "نوار قالب‌بندی");
                     on: root.note-toolbar;
                     dark: root.dark;
                     accent: root.accent;
@@ -1183,10 +1240,69 @@ export component Panel inherits Window {
                 }
             }
 
+            // Sidebar: edge position (or Floating mode), and app icons vs thin strip when collapsed
+            SectionTitle {
+                x: pad + 2px;
+                y: top + 832px;
+                text: (root.en ? "Sidebar" : "نوار کناری");
+                dark: root.dark;
+            }
+            Card {
+                x: pad;
+                y: top + 856px;
+                width: cw;
+                height: 184px;
+                dark: root.dark;
+                RowText {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: 40px;
+                    label: (root.en ? "Sidebar position" : "موقعیت نوار کناری");
+                    dark: root.dark;
+                }
+                Seg {
+                    x: 12px;
+                    y: 40px;
+                    seg-w: (parent.width - 44px) / 3;
+                    items: root.en ? ["Left", "Top", "Right"] : ["چپ", "بالا", "راست"];
+                    sel: root.sidebar-pos;
+                    dark: root.dark;
+                    pick(i) => { root.set-opt("sidebar_pos", i); }
+                }
+                Hairline {
+                    y: 76px;
+                    x: 14px;
+                    width: parent.width - 28px;
+                    dark: root.dark;
+                }
+                SwitchRow {
+                    y: 76px;
+                    height: 52px;
+                    label: (root.en ? "Floating mode" : "حالت شناور");
+                    hint: (root.en ? "Move the sidebar freely on the desktop" : "جابه‌جایی آزاد نوار کناری روی دسکتاپ");
+                    on: root.sidebar-floating;
+                    dark: root.dark;
+                    accent: root.accent;
+                    toggled => { root.set-opt("sidebar_floating", root.sidebar-floating ? 0 : 1); }
+                }
+                SwitchRow {
+                    y: 128px;
+                    height: 56px;
+                    line: true;
+                    label: (root.en ? "Pinned app icons" : "آیکون‌های برنامه");
+                    hint: (root.en ? "Show icons when collapsed; off = thin strip" : "نمایش آیکون‌ها در حالت جمع‌شده؛ خاموش = نوار باریک");
+                    on: root.sidebar-icons;
+                    dark: root.dark;
+                    accent: root.accent;
+                    toggled => { root.set-opt("sidebar_icons", root.sidebar-icons ? 0 : 1); }
+                }
+            }
+
             // quit: quiet text button, red only on hover
             qb := Rectangle {
                 x: pad;
-                y: top + 832px;
+                y: top + 1056px;
                 width: 180px;
                 height: 34px;
                 border-radius: 6px;
@@ -1204,7 +1320,7 @@ export component Panel inherits Window {
                     x: 36px;
                     height: parent.height;
                     vertical-alignment: center;
-                    text: (root.en ? "Quit app" : "Закрыть программу");
+                    text: (root.en ? "Quit app" : "خروج از برنامه");
                     font-size: 13px;
                     color: qt.has-hover ? (dark ? #ff99a4 : #c42b1c) : (dark ? #ffffffb0 : #1b1b1bb0);
                 }
@@ -1213,18 +1329,10 @@ export component Panel inherits Window {
                     clicked => { root.quit(); }
                 }
             }
+            } // settings-page
+            } // settings-flick
         }
 
-        if chrome-vis && page == 0 && add-open: AddMenu {
-            x: 6px;
-            y: 34px;
-            dark: root.dark;
-            en: root.en;
-            pick(id) => {
-                root.add-open = false;
-                root.create-widget(id);
-            }
-        }
     }
 
     // color picker: first = no color, then palette
@@ -1282,7 +1390,7 @@ export component Tile inherits Window {
     in property <color> tint;
     in property <bool> colored;
     in property <[image]> icons; // most launched first
-    in property <int> total; // all items in the folder (icons holds at most 24)
+    in property <int> total; // all items in the folder (icons holds at most 36)
     in property <bool> dark; // set from Rust (Windows app theme)
     in property <image> backdrop; // fallback only (GF_FAKE_GLASS): frosted wallpaper copy
     in property <int> glass: 1; // 0 dense .. 2 clear, same as Panel
@@ -1331,9 +1439,10 @@ export component Tile inherits Window {
         horizontal-alignment: center;
         color: dark ? #ffffff : #1b1b1b;
     }
-    // cells: icon click = launch; empty space / name / "more" cell = open folder
+    // cells: icon click = launch; empty space / name = open folder
     property <int> cap: cols * rows;
-    property <bool> over: total > cap; // last cell becomes "+N" -> panel
+    property <bool> over: total > cap; // overflow: last cell holds the next shortcuts as a 2x2 mini grid
+    property <int> mini-n: min(4, total - cap + 1); // shortcuts shown in the mini grid (1..4)
     ta := TouchArea {
         clicked => { root.open(); }
         for ic[i] in icons: Rectangle {
@@ -1364,27 +1473,16 @@ export component Tile inherits Window {
             property <bool> hovered: it.has-hover && !it.pressed;
             changed hovered => { root.hover(hovered ? i : -1, self.absolute-position.x, self.absolute-position.y, self.width, self.height); }
         }
-        // "+N": part of the tile itself (no hover of its own): hover lights the whole tile, drag moves it.
-        // Soft squircle behind it = reads as a cell, like the panel's "+N" slot.
-        if over: Rectangle {
-            x: grid-x + mod(cap - 1, cols) * 48px + 2px;
-            y: pad-top + floor((cap - 1) / cols) * cell-h + 2px;
-            width: 32px;
-            height: 32px;
-            border-radius: 9px;
-            background: dark ? #ffffff14 : #0000000d;
-        }
-        if over: Text {
-            x: grid-x + mod(cap - 1, cols) * 48px - 4px;
-            y: pad-top + floor((cap - 1) / cols) * cell-h - 3px;
-            width: 44px;
-            height: 42px;
-            text: "+" + (total - cap + 1);
-            font-size: 13px;
-            font-weight: 600;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-            color: dark ? #ffffffc0 : #1b1b1bc0;
+        // overflow mini grid: the next 4 shortcuts (cap-1 .. cap+2) as four 16px icons in the last
+        // cell, like a phone folder. Same 36px footprint as one big icon (2x16 + 4 gap).
+        // Preview only (no own hit area): a click anywhere on it opens the folder, like the name strip.
+        for ic[i] in icons: Image {
+            visible: over && i >= cap - 1 && i < cap + 3;
+            x: grid-x + mod(cap - 1, cols) * 48px + (mini-n == 1 ? 10px : mod(i - cap + 1, 2) * 20px);
+            y: pad-top + floor((cap - 1) / cols) * cell-h + (mini-n <= 2 ? 10px : floor((i - cap + 1) / 2) * 20px);
+            source: ic;
+            width: 16px;
+            height: 16px;
         }
     }
     // resize grip hint (bottom-right, see plat::GRIP)

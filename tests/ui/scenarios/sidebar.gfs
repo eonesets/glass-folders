@@ -1,0 +1,216 @@
+# Sidebar: default left-edge dock, hover expand/collapse, click toggle, top/right edges, thin strip,
+# floating mode + drag, never disappears (fits / inwork), app launch + pin menu.
+# Sidebar window content coords are logical px of the target `sidebar`.
+# Work area on the test PC is 1504x955 logical (physical 2256x1432 at 150%): a 56px rail is 84px physical.
+# Left-edge collapsed: rect (0,12)-(84,1420) physical; expanded: 450px wide.
+#settings {"lang":0}
+wait 300
+target sidebar
+shown sidebar
+fits sidebar
+inwork sidebar
+sidebarexpanded off
+sidebarapps 3
+sidebarapp 0 chess
+sidebarapp 1 alpha
+sidebarapp 2 beta
+shot s_left_collapsed
+# --- hover expand/collapse ---
+move 20 200
+wait 30
+sidebarexpanded off
+wait 300
+sidebarexpanded on
+fits sidebar
+inwork sidebar
+shot s_left_open
+# app rows in the expanded left sidebar: first row center y = 12 + 24 + 6 + 28 = 70
+move 120 70
+wait 60
+shot s_left_hover_row
+# leave expanded: x 340 logical -> beyond the 300px expanded width
+move 340 200
+wait 130
+sidebarexpanded on
+wait 300
+sidebarexpanded off
+fits sidebar
+inwork sidebar
+shot s_left_collapsed_again
+# --- click toggle ---
+# click on empty rail background -> expands (mouse path: stays open while the pointer is inside)
+click 20 150
+wait 260
+sidebarexpanded on
+shot s_left_click_open
+# click the expanded panel's padding (logical x 5 < 12 row inset): collapses, pointer stays inside the rail
+click 5 150
+wait 260
+sidebarexpanded off
+# the pointer never left the collapsed rail: hover must not re-expand until it leaves and returns
+wait 250
+sidebarexpanded off
+move 120 150
+wait 60
+move 20 150
+wait 320
+sidebarexpanded on
+shot s_left_rehover
+# leave before switching mode
+move 500 300
+wait 380
+sidebarexpanded off
+# --- top edge ---
+opt sidebar_pos 1
+wait 150
+fits sidebar
+inwork sidebar
+sidebarexpanded off
+shot s_top_collapsed
+move 300 20
+wait 320
+sidebarexpanded on
+fits sidebar
+inwork sidebar
+shot s_top_open
+move 300 300
+wait 130
+sidebarexpanded on
+wait 300
+sidebarexpanded off
+fits sidebar
+inwork sidebar
+# --- right edge ---
+opt sidebar_pos 2
+wait 150
+fits sidebar
+inwork sidebar
+sidebarexpanded off
+shot s_right_collapsed
+move 20 200
+wait 320
+sidebarexpanded on
+fits sidebar
+inwork sidebar
+shot s_right_open
+# logical x 310 -> screen x = (2256-450) + 465 = 2271 > 2256: outside
+move 310 200
+wait 130
+sidebarexpanded on
+wait 300
+sidebarexpanded off
+fits sidebar
+inwork sidebar
+# --- left edge, icons off: thin strip ---
+opt sidebar_pos 0
+opt sidebar_icons 0
+wait 200
+fits sidebar
+inwork sidebar
+sidebarexpanded off
+shot s_strip_collapsed
+move 4 200
+wait 320
+sidebarexpanded on
+fits sidebar
+inwork sidebar
+shot s_strip_open
+move 320 200
+wait 380
+sidebarexpanded off
+fits sidebar
+inwork sidebar
+# --- floating thin strip (10x120 logical, default right side) ---
+opt sidebar_floating 1
+wait 200
+fits sidebar
+inwork sidebar
+sidebarexpanded off
+shot s_float_thin
+move 5 60
+wait 320
+sidebarexpanded on
+fits sidebar
+inwork sidebar
+shot s_float_thin_open
+move 310 100
+wait 380
+sidebarexpanded off
+# --- floating pill with icons (56x156 logical) ---
+opt sidebar_icons 1
+wait 200
+fits sidebar
+inwork sidebar
+sidebarexpanded off
+shot s_float_pill
+move 28 78
+wait 320
+sidebarexpanded on
+fits sidebar
+inwork sidebar
+shot s_float_open
+move 310 100
+wait 380
+sidebarexpanded off
+# drag the pill by its background corner (logical 5,78) up-left; new home is saved in settings
+drag 5 78 -30 50 4
+wait 200
+fits sidebar
+inwork sidebar
+sidebarexpanded off
+sidebarfloatpos 2058 535
+shot s_float_dragged
+# hover still works after the drag
+move 28 78
+wait 320
+sidebarexpanded on
+move 310 100
+wait 380
+sidebarexpanded off
+# --- fast drag-start + release without a further move: must not wedge the hover state machine ---
+down 3 78
+move 12 78
+up
+wait 80
+# pointer may still be over the pill; leave, then return -> hover must expand again
+move 100 78
+wait 60
+move 3 20
+wait 320
+sidebarexpanded on
+fits sidebar
+inwork sidebar
+move 310 100
+wait 380
+sidebarexpanded off
+# --- app icons: launch on click, pin/unpin from the right-click menu ---
+click 28 30
+wait 150
+lastlaunch chess
+# pointer is still inside the pill: launching keeps the panel open until the pointer leaves
+wait 200
+sidebarexpanded on
+move 500 300
+wait 380
+sidebarexpanded off
+# third cell (beta): right click -> Pin to sidebar (menu item 2) -> becomes the first app
+menu 2
+rclick 28 126
+wait 150
+sidebarapp 0 beta
+# pointer stayed inside the pill, so hover expanded the list: first row (center y 70) is now beta
+wait 250
+sidebarexpanded on
+shot s_float_open_pinned
+# right click the first row -> Remove from sidebar -> hidden from the most-launched fallback
+menu 2
+rclick 28 70
+wait 150
+sidebarapp 0 chess
+sidebarapp 1 alpha
+sidebarapp 2 gamma
+sidebarapps 3
+move 500 300
+wait 380
+sidebarexpanded off
+shot s_float_end

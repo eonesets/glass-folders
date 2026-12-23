@@ -19,11 +19,11 @@ wait 500
 shown panel
 touch Work/live_added.bat
 wait 900
-item panel Разное live_added
+item panel سایر live_added
 tileitem Work live_added
 rm Work/live_added.bat
 wait 900
-item panel Разное live_added absent
+item panel سایر live_added absent
 tileitem Work live_added absent
 close
 wait 500

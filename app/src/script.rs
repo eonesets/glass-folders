@@ -57,7 +57,7 @@
 //
 // Settings UI layout contract for deterministic SwitchRow click (settings-autostart.gfs):
 //   In app.slint Settings page (width >= 372px, pad = 16px, top = 48px), the "Start with Windows" /
-//   "Запуск с Windows" SwitchRow is the 4th row (y = 132px, height = 44px) of the first "Folder"/"Папка" Card
+//   "اجرا با ویندوز" SwitchRow is the 4th row (y = 132px, height = 44px) of the first "Folder"/"پوشه" Card
 //   (at x = pad = 16px, y = top + 24px = 72px, width = cw = width - 32px, height = 4 * 44px = 176px).
 //   At panel width = 372px, the 40x20 Switch sits at window x = 302..342 (center 322), y = 216..236 (center 226).
 //

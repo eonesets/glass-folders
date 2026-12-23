@@ -1165,7 +1165,7 @@ fn strip_inline_markers(s: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// First non-empty line without Markdown markers; fallback "Заметка" / "Note".
+/// First non-empty line without Markdown markers; fallback "یادداشت" / "Note".
 pub fn note_preview_title(md: &str, en: bool) -> String {
     for line in md.lines() {
         let stripped = strip_line_block_markers(line);
@@ -1177,5 +1177,5 @@ pub fn note_preview_title(md: &str, en: bool) -> String {
             return cleaned;
         }
     }
-    if en { "Note".into() } else { "Заметка".into() }
+    if en { "Note".into() } else { "یادداشت".into() }
 }

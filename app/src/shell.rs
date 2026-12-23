@@ -700,10 +700,10 @@ pub fn pick_image_file(owner: HWND, en: bool) -> Option<PathBuf> {
         let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let opts = dlg.GetOptions().ok()?;
         dlg.SetOptions(opts | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM).ok()?;
-        let name = HSTRING::from(if en { "Images" } else { "Изображения" });
+        let name = HSTRING::from(if en { "Images" } else { "تصاویر" });
         let filters = [COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: IMAGE_FILTER }];
         dlg.SetFileTypes(&filters).ok()?;
-        let _ = dlg.SetTitle(&HSTRING::from(if en { "Choose a photo" } else { "Выберите фото" }));
+        let _ = dlg.SetTitle(&HSTRING::from(if en { "Choose a photo" } else { "انتخاب عکس" }));
         // Show fails with ERROR_CANCELLED when the user closes the dialog
         dlg.Show((!owner.is_invalid()).then_some(owner)).ok()?;
         let item = dlg.GetResult().ok()?;

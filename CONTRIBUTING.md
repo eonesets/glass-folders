@@ -69,7 +69,7 @@ When you add or rename files/key functions, update `CLAUDE.md` in the same PR.
 - Match the existing style: small pure functions in `model.rs`, Win32 calls kept inside `unsafe` blocks with comments,
   no new global state unless it follows the existing `g()` / thread-local pattern.
 - Do not commit build output, `tests/ui/out/`, `app/target/`, or anything from `%APPDATA%`.
-- UI language: user-visible strings must exist in both English and Russian (`en ? "..." : "..."` in Slint,
+- UI language: user-visible strings must exist in both English and Persian (`en ? "..." : "..."` in Slint,
   or the existing `en` flag in Rust).
 - Never add a dependency that phones home; the app is fully local and offline.
 

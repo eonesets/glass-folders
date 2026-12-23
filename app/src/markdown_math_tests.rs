@@ -552,7 +552,7 @@ fn preview_title_strips_markers() {
 // catches: collapsed empty/whitespace note showing a blank title instead of localized fallback ("Заметка" / "Note")
 #[test]
 fn preview_title_fallback() {
-    assert_eq!(md::note_preview_title("", false), "Заметка");
+    assert_eq!(md::note_preview_title("", false), "یادداشت");
     assert_eq!(md::note_preview_title("", true), "Note");
     assert_eq!(md::note_preview_title("  \n \t\n", true), "Note");
 }

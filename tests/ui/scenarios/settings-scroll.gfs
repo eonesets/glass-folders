@@ -1,0 +1,56 @@
+# Settings page is taller than the work area (1154px > ~938px available at 150%): the panel is capped
+# to the work area (fits/inwork), the page scrolls inside it with the mouse wheel, controls below the
+# fold still receive real clicks, and the scroll position resets when Settings is reopened.
+#settings {"lang":1}
+open Work
+wait 500
+page 1
+wait 450
+fits panel
+inwork panel
+sidebaropt sidebar_pos 0
+sidebaredge 0
+sidebaropt sidebar_floating 0
+sidebarfloating off
+sidebaropt sidebar_icons 1
+shot settings_top
+# wheel down 5 notches (48px each): clamps at the bottom (content 1106 - viewport 890 = 216px max)
+wheel panel -120
+wheel panel -120
+wheel panel -120
+wheel panel -120
+wheel panel -120
+wait 300
+fits panel
+inwork panel
+shot settings_scrolled
+# Sidebar card at max scroll: card top y = 904 - 216 = 688 (logical, panel coords)
+# position Seg "Top" item: x = 16 + 12 + 2 + 1.5 * (340 - 44) / 3 = 178, y = 688 + 40 + 14 = 742
+click 178 742
+wait 250
+sidebaropt sidebar_pos 1
+sidebaredge 1
+shot settings_top_picked
+# Floating mode switch: x = 16 + 340 - 54 + 20 = 322, y = 688 + 76 + 26 = 790
+click 322 790
+wait 250
+sidebaropt sidebar_floating 1
+sidebarfloating on
+# Pinned app icons switch: y = 688 + 128 + 28 = 844
+click 322 844
+wait 250
+sidebaropt sidebar_icons 0
+fits panel
+inwork panel
+shot settings_after_clicks
+# reopen Settings: scroll position starts at the top again
+close
+wait 600
+hidden panel
+open Work
+wait 500
+page 1
+wait 450
+fits panel
+inwork panel
+shot settings_reopen_top

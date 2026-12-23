@@ -25,8 +25,9 @@ Style: Windows 11 design language (Fluent): matte acrylic/mica glass, rectangula
 ## Folder-based model (user idea, core principle)
 - Widget = a real folder on Desktop. New folder on desktop -> new widget automatically.
 - Groups = subfolders inside it (GAMES\Shooters\...). Loose shortcuts in the folder root -> group "Misc"
-  (shown as "Разное" / "Misc" depending on the UI language).
+  (shown as "سایر" / "Misc" depending on the UI language).
 - Layout extras (group size, colors, order) stored in a hidden file inside the folder (e.g. `.glassfolder.json`, hidden attr). Windows ignores it.
+- Group boxes: per folder, 1–4 boxes (`plates`). With fewer boxes than groups, groups merge into untitled plates (1 box = all items together).
 - Uninstall app -> native desktop icons restored, everything stays plain folders/subfolders. Zero lock-in.
 - Install app -> picks up existing folders as widgets. No import step.
 - Watch Desktop with FileSystemWatcher: add/rename/delete folder or shortcut -> widget updates live.

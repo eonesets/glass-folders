@@ -110,6 +110,19 @@ function Add-Fixture($dir, $names) {
         }
         foreach ($i in 1..15) { 'rem test' | Set-Content (Join-Path $b ('loose{0:D2}.bat' -f $i)) }
     }
+    if ($names -contains 'demo14') {
+        # Demo = 4 groups (4+3+4) + 3 loose = 14 items, one box, first group saved 1x1 at x1 (user's report)
+        $dm = Join-Path $dir 'Demo'
+        foreach ($gd in 'Apps','Games','Work') { New-Item -ItemType Directory -Force (Join-Path $dm $gd) | Out-Null }
+        $n = 0
+        foreach ($gd in 'Apps','Games','Work') {
+            $cnt = if ($gd -eq 'Games') { 3 } else { 4 }
+            foreach ($i in 1..$cnt) { $n++; 'rem test' | Set-Content (Join-Path $dm ("$gd\i{0:D2}.bat" -f $n)) }
+        }
+        foreach ($i in 1..3) { $n++; 'rem test' | Set-Content (Join-Path $dm ("loose{0:D2}.bat" -f $i)) }
+        $cfg = '{"color":null,"cols":null,"order":[],"groups":{"Apps":{"w":1,"h":1,"color":"#10893e","x":1,"y":0},"Games":{"w":2,"h":2,"color":"#10893e","x":2,"y":0},"Work":{"color":"#10893e","x":0,"y":5}},"plates":1}'
+        Set-Content -Path (Join-Path $dm '.glassfolder.json') -Value $cfg -Encoding ASCII
+    }
     if ($names -contains 'extdrop') {
         # loose desktop files = things dragged in from outside
         foreach ($f in 'loose.bat', 'copyme.bat', 'note.txt') { 'rem test' | Set-Content (Join-Path $dir $f) }
@@ -231,7 +244,7 @@ foreach ($s in $scen) {
     if (Test-Path $cfg) { Remove-Item $cfg -Recurse -Force }
     New-Item -ItemType Directory -Force $cfg | Out-Null
     if ($fix -contains 'v12-seed') { Add-SeedFixture (Join-Path $tmp 'desk') $cfg }
-    # fixed settings: Russian UI, rest default (same pictures on any PC). Scenario line '#settings {json}' overrides.
+    # fixed settings: Persian UI, rest default (same pictures on any PC). Scenario line '#settings {json}' overrides.
     $set = (Get-Content $s.FullName -Encoding UTF8 | Where-Object { $_ -like '#settings *' } | Select-Object -First 1)
     $set = if ($set) { $set.Substring(10) } else { '{"lang":0}' }
     $set | Set-Content (Join-Path $cfg 'settings.json')

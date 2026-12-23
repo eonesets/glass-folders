@@ -35,7 +35,7 @@ extdrop panel 260 230 copyme.bat
 wait 300
 missing copyme.bat
 exists Work/copyme.bat
-item panel Разное copyme
+item panel سایر copyme
 shot after_panel_drop
 # folder into its own subfolder: refused
 extdrop_deny panel 240 108 Work

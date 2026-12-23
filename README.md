@@ -1,6 +1,6 @@
 # Glass Folders
 
-English · [Русский](README.ru.md)
+English · [فارسی](README.fa.md)
 
 [![Latest release](https://img.shields.io/github/v/release/eonesets/glass-folders)](https://github.com/eonesets/glass-folders/releases/latest) [![Downloads](https://img.shields.io/github/downloads/eonesets/glass-folders/total)](https://github.com/eonesets/glass-folders/releases) [![CI](https://github.com/eonesets/glass-folders/actions/workflows/ci.yml/badge.svg)](https://github.com/eonesets/glass-folders/actions/workflows/ci.yml)
 
@@ -31,7 +31,7 @@ A plain folder icon tells you nothing until you open it. On a phone, four small 
 
 ![Pin](docs/media/en/pin.gif)
 
-**Notes and photos.** Pin Markdown notes (tables, task lists, links, TeX math, formatting toolbar) and photos right on the desktop. Create them from the `+` button in any folder or from the tray menu.
+**Notes and photos.** Existing desktop notes (Markdown tables, task lists, links, TeX math, formatting toolbar) and photos stay on the desktop and keep working; the app no longer creates new ones.
 
 **Right-click a shortcut** (in a folder or on a tile) to rename it, change its icon, delete it, or uninstall the whole app. Uninstall finds the app's own uninstaller and asks first.
 
@@ -59,7 +59,7 @@ Close the app and you have the same plain folders as before. This holds even if 
 3. To quit, right-click the tray icon and choose **Quit**, or open any folder → gear → **Quit app**.
 
 Requirements: Windows 11 with Transparency effects on (Settings → Personalization → Colors).
-The interface is in English and Russian (picked from your Windows language; switch it in settings). The exe is not signed, so Windows SmartScreen may ask you to confirm the first launch.
+The interface is in English and Persian (picked from your Windows language; switch it in settings). The exe is not signed, so Windows SmartScreen may ask you to confirm the first launch.
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## Light by design
